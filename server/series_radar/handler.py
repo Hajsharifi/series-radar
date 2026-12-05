@@ -20,7 +20,7 @@ from .airdates import (
     verify_show,
 )
 from .boxoffice import box_office
-from .cache import cache_get, cache_put, cache_stats, prune_cache
+from .cache import cache_get, cache_health, cache_put, cache_stats, ensure_cache_dir, prune_cache
 from .catalog import (
     enrich_search_dates,
     enrich_with_omdb,
@@ -88,7 +88,20 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json({"items": items, "source": "myf2ms.top"})
             if path == "/api/health":
                 tmdb_ok = bool(TMDB_TOKEN)
-                return self.send_json({"ok": tmdb_ok, "tmdb": tmdb_ok, "time": dt.datetime.now(dt.timezone.utc).isoformat().replace("+00:00", "Z")})
+                try:
+                    cache_status = cache_health()
+                    cache_ok = bool(cache_status.get("ok", False))
+                except Exception:
+                    cache_status = {"ok": False}
+                    cache_ok = False
+                healthy = tmdb_ok and cache_ok
+                payload = {
+                    "ok": healthy,
+                    "tmdb": tmdb_ok,
+                    "cache": cache_status,
+                    "time": dt.datetime.now(dt.timezone.utc).isoformat().replace("+00:00", "Z"),
+                }
+                return self.send_json(payload, 200 if healthy else 503)
             if path == "/api/downloads/match":
                 keys = [item.strip() for item in (query.get("keys") or [""])[0].split(",") if item.strip()]
                 return self.send_json({"items": match_downloads(keys[:MAX_KEYS], force)})
@@ -323,6 +336,11 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def main():
+    try:
+        cache_dir = ensure_cache_dir()
+        print("Cache directory ready: %s" % cache_dir, flush=True)
+    except OSError as exc:
+        print("Cache directory unavailable at startup: %s" % exc, flush=True)
     removed = prune_cache(force=True)
     if removed:
         print("Pruned %d stale cache files" % removed, flush=True)

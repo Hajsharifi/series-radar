@@ -57,6 +57,12 @@ def _fake_cache_put(key, data):
 def _fake_cache_stats():
     return 0, 0
 
+def _fake_cache_health():
+    return {"ok": True, "path": os.environ["SERIES_RADAR_CACHE"]}
+
+def _fake_ensure_cache_dir():
+    return os.environ["SERIES_RADAR_CACHE"]
+
 def _noop(*args, **kwargs):
     return None
 
@@ -92,6 +98,8 @@ def _patch_module(mod):
                       ("cache_get", _fake_cache_get),
                       ("cache_put", _fake_cache_put),
                       ("cache_stats", _fake_cache_stats),
+                      ("cache_health", _fake_cache_health),
+                      ("ensure_cache_dir", _fake_ensure_cache_dir),
                       ("omdb_fetch", lambda *a, **k: {})):
         setattr(mod, attr, val)
 
@@ -103,6 +111,8 @@ def _apply_stubs():
     handler_mod.cache_get = _fake_cache_get
     handler_mod.cache_put = _fake_cache_put
     handler_mod.cache_stats = _fake_cache_stats
+    handler_mod.cache_health = _fake_cache_health
+    handler_mod.ensure_cache_dir = _fake_ensure_cache_dir
     handler_mod.enrich_tv_meta = _enrich_tv_meta
     handler_mod.fetch_upcoming_tv = _fetch_upcoming
     handler_mod.box_office = _box_office
@@ -170,6 +180,83 @@ def test_health(api):
     status, data = _get(api, "/api/health")
     assert status == 200
     assert data.get("ok") is True
+    assert data.get("tmdb") is True
+    assert data.get("cache", {}).get("ok") is True
+
+
+def test_health_is_503_when_cache_is_unavailable(api, monkeypatch):
+    monkeypatch.setattr(handler_mod, "cache_health", lambda: {"ok": False, "path": "/missing/cache"})
+
+    status, data = _get(api, "/api/health")
+
+    assert status == 503
+    assert data.get("ok") is False
+    assert data.get("cache", {}).get("ok") is False
+    assert "Traceback" not in str(data)
+
+
+def test_health_does_not_leak_cache_probe_errors(api, monkeypatch):
+    def broken_cache_health():
+        raise RuntimeError("private cache failure")
+
+    monkeypatch.setattr(handler_mod, "cache_health", broken_cache_health)
+
+    status, data = _get(api, "/api/health")
+
+    assert status == 503
+    assert data.get("ok") is False
+    assert "private cache failure" not in str(data)
+    assert "Traceback" not in str(data)
+
+
+def test_startup_repairs_cache_before_serving(monkeypatch):
+    events = []
+
+    def fake_ensure_cache_dir():
+        events.append("ensure")
+        return "/tmp/cache"
+
+    class FakeServer:
+        def __init__(self, address, handler):
+            events.append("serve")
+
+        def serve_forever(self):
+            events.append("traffic")
+
+    monkeypatch.setattr(handler_mod, "ensure_cache_dir", fake_ensure_cache_dir)
+    monkeypatch.setattr(handler_mod, "prune_cache", lambda force=False: 0)
+    monkeypatch.setattr(handler_mod, "start_warmer", lambda: None)
+    monkeypatch.setattr(handler_mod, "start_showcase_warmer", lambda: None)
+    monkeypatch.setattr(handler_mod, "ThreadingHTTPServer", FakeServer)
+
+    handler_mod.main()
+
+    assert events.index("ensure") < events.index("serve")
+
+
+def test_startup_still_serves_when_cache_repair_fails(monkeypatch):
+    events = []
+
+    def failing_ensure_cache_dir():
+        events.append("ensure-failed")
+        raise OSError("cache unavailable")
+
+    class FakeServer:
+        def __init__(self, address, handler):
+            events.append("serve")
+
+        def serve_forever(self):
+            events.append("traffic")
+
+    monkeypatch.setattr(handler_mod, "ensure_cache_dir", failing_ensure_cache_dir)
+    monkeypatch.setattr(handler_mod, "prune_cache", lambda force=False: 0)
+    monkeypatch.setattr(handler_mod, "start_warmer", lambda: None)
+    monkeypatch.setattr(handler_mod, "start_showcase_warmer", lambda: None)
+    monkeypatch.setattr(handler_mod, "ThreadingHTTPServer", FakeServer)
+
+    handler_mod.main()
+
+    assert events == ["ensure-failed", "serve", "traffic"]
 
 
 def test_metrics(api):

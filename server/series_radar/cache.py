@@ -3,11 +3,40 @@
 import json
 import os
 import re
+import sys
+import tempfile
 import time
 
-from .config import CACHE_DIR, CACHE_MAX_AGE
+from .config import CACHE_DIR, CACHE_MAX_AGE, CACHE_TEMP_MAX_AGE
 
 LAST_PRUNE = 0.0
+CACHE_WRITE_RETRIES = 3
+CACHE_TEMP_PREFIX = ".series-radar-cache-"
+CACHE_TEMP_SUFFIX = ".tmp"
+CACHE_TEMP_PATTERN = re.compile(r"^\.series-radar-cache-[a-zA-Z0-9_-]+\.tmp$")
+
+
+def ensure_cache_dir() -> str:
+    """Create the active cache directory when needed and return its path."""
+    os.makedirs(CACHE_DIR, mode=0o755, exist_ok=True)
+    return CACHE_DIR
+
+
+def cache_health() -> dict:
+    """Return cache readiness without raising to HTTP callers."""
+    try:
+        path = ensure_cache_dir()
+        descriptor, probe = tempfile.mkstemp(
+            prefix=CACHE_TEMP_PREFIX,
+            suffix=CACHE_TEMP_SUFFIX,
+            dir=path,
+        )
+        os.close(descriptor)
+        os.remove(probe)
+        return {"ok": True, "path": path}
+    except OSError as exc:
+        sys.stderr.write("cache health probe failed: %r\n" % (exc,))
+        return {"ok": False, "path": CACHE_DIR}
 
 
 def cache_path(key):
@@ -27,12 +56,38 @@ def cache_get(key, ttl):
 
 
 def cache_put(key, data):
+    """Atomically write a cache entry, recreating the directory if needed."""
     path = cache_path(key)
-    temp = path + ".tmp"
-    with open(temp, "w", encoding="utf-8") as handle:
-        json.dump({"at": time.time(), "data": data}, handle, ensure_ascii=False)
-    os.replace(temp, path)
-    prune_cache()
+    last_error = None
+    for attempt in range(CACHE_WRITE_RETRIES):
+        temp = None
+        try:
+            ensure_cache_dir()
+            descriptor, temp = tempfile.mkstemp(
+                prefix=CACHE_TEMP_PREFIX,
+                suffix=CACHE_TEMP_SUFFIX,
+                dir=CACHE_DIR,
+            )
+            with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
+                json.dump({"at": time.time(), "data": data}, handle, ensure_ascii=False)
+                handle.flush()
+                os.fsync(handle.fileno())
+                os.fchmod(handle.fileno(), 0o644)
+            os.replace(temp, path)
+            temp = None
+            prune_cache()
+            return
+        except (FileNotFoundError, NotADirectoryError) as exc:
+            last_error = exc
+            if attempt + 1 >= CACHE_WRITE_RETRIES:
+                raise
+        finally:
+            if temp is not None:
+                try:
+                    os.remove(temp)
+                except OSError:
+                    pass
+    raise last_error
 
 
 def cache_stats():
@@ -61,11 +116,14 @@ def prune_cache(force=False):
     removed = 0
     try:
         for name in os.listdir(CACHE_DIR):
-            if not name.endswith(".json"):
+            is_cache = name.endswith(".json")
+            is_temp = CACHE_TEMP_PATTERN.fullmatch(name) is not None
+            if not is_cache and not is_temp:
                 continue
             path = os.path.join(CACHE_DIR, name)
+            max_age = CACHE_MAX_AGE if is_cache else CACHE_TEMP_MAX_AGE
             try:
-                if now - os.path.getmtime(path) > CACHE_MAX_AGE:
+                if now - os.path.getmtime(path) > max_age:
                     os.remove(path)
                     removed += 1
             except OSError:
