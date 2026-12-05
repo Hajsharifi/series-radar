@@ -9,6 +9,8 @@ import pathlib
 import tempfile
 import os
 import sys
+import threading
+import time
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 FIXTURES = pathlib.Path(__file__).resolve().parent / "fixtures"
@@ -17,6 +19,7 @@ os.environ.setdefault("TMDB_BEARER_TOKEN", "test-token")
 sys.path.insert(0, str(ROOT))
 
 from series_radar import downloads as dl  # noqa: E402
+from series_radar import http as sr_http  # noqa: E402
 
 
 MOVIE_PAGE = (FIXTURES / "movie-odyssey.html").read_text(encoding="utf-8")
@@ -92,7 +95,7 @@ def test_resolve_key_returns_found_payload(monkeypatch):
     monkeypatch.setattr(dl, "_search", lambda kind, query, refresh=False: [
         {"url": "https://www.myf2ms.top/62388/the-odyssey-2026/", "title": "The Odyssey 2026"},
     ])
-    monkeypatch.setattr(dl, "fetch_page", lambda url, refresh=False: MOVIE_PAGE)
+    monkeypatch.setattr(dl, "fetch_page", lambda url, refresh=False, deadline=None: MOVIE_PAGE)
     payload = dl.resolve_key("movie:603692")
     assert payload["status"] == "found"
     assert payload["source"]["url"].endswith("the-odyssey-2026/")
@@ -104,7 +107,7 @@ def test_source_errors_are_not_cached_as_missing(monkeypatch):
     key = "movie:12345"
     calls = []
 
-    def boom(spec, refresh=False):
+    def boom(spec, refresh=False, deadline=None):
         calls.append(1)
         raise dl.SourceError("network down")
 
@@ -119,7 +122,7 @@ def test_none_results_are_cached_briefly(monkeypatch):
     key = "series:tmdb:999999"
     calls = []
 
-    def meta(spec, refresh=False):
+    def meta(spec, refresh=False, deadline=None):
         calls.append(1)
         return {"title": "Missing Show", "original": "Missing Show", "year": "2020"}
 
@@ -130,3 +133,329 @@ def test_none_results_are_cached_briefly(monkeypatch):
     second = dl.match_downloads([key])
     assert first[0]["status"] == second[0]["status"] == "none"
     assert len(calls) == 1
+
+
+def test_movie_matcher_rejects_wrong_numbered_sequel():
+    wrong = {
+        "url": "https://www.myf2ms.top/10001/john-wick-chapter-3-parabellum/",
+        "title": "John Wick: Chapter 3 – Parabellum",
+    }
+    right = {
+        "url": "https://www.myf2ms.top/10002/john-wick-chapter-4/",
+        "title": "John Wick: Chapter 4",
+    }
+    ambiguous = {
+        "url": "https://www.myf2ms.top/10003/john-wick-chapter/",
+        "title": "John Wick: Chapter",
+    }
+
+    assert not dl._matches_movie(wrong, ["John Wick: Chapter 4"], "2023")
+    assert not dl._matches_movie(ambiguous, ["John Wick: Chapter 4"], "2023")
+    assert dl._matches_movie(right, ["John Wick: Chapter 4"], "2023")
+
+
+def test_movie_matcher_normalizes_word_numbers_and_ignores_decimal_noise():
+    word_number = {
+        "url": "https://www.myf2ms.top/10005/oceans-eight/",
+        "title": "Ocean's Eight",
+    }
+    decimal_noise = {
+        "url": "https://www.myf2ms.top/10006/fast-and-furious-6/",
+        "title": "Fast & Furious 6 5.1",
+    }
+
+    assert dl._matches_movie(word_number, ["Ocean's 8"], "2018")
+    assert dl._matches_movie(decimal_noise, ["Fast & Furious 6"], "2013")
+
+
+def test_html_fallback_runs_when_rest_candidates_are_unrelated(monkeypatch):
+    html_url = "https://www.myf2ms.top/10002/john-wick-chapter-4/"
+    order = []
+    monkeypatch.setattr(dl, "metadata", lambda spec, refresh=False: {
+        "title": "John Wick: Chapter 4",
+        "original": "John Wick: Chapter 4",
+        "year": "2023",
+    })
+
+    def rest(*args, **kwargs):
+        order.append("rest")
+        return [{"url": "https://www.myf2ms.top/10003/dune-part-two/", "title": "Dune: Part Two"}]
+
+    def html(*args, **kwargs):
+        order.append("html")
+        return [{"url": html_url, "title": "John Wick: Chapter 4"}]
+
+    def fetch(url, refresh=False, deadline=None):
+        order.append(("fetch", url))
+        return MOVIE_PAGE
+
+    monkeypatch.setattr(dl, "_search", rest)
+    monkeypatch.setattr(dl, "_search_html", html)
+    monkeypatch.setattr(dl, "fetch_page", fetch)
+
+    payload = dl.resolve_key("movie:603692")
+
+    assert payload["status"] == "found"
+    assert payload["source"]["url"] == html_url
+    assert order.index("rest") < order.index("html")
+    assert not any(item == ("fetch", "https://www.myf2ms.top/10003/dune-part-two/") for item in order)
+
+
+def test_matcher_cache_uses_v2_prefix(monkeypatch):
+    stored = []
+    monkeypatch.setattr(dl, "cache_get", lambda *args, **kwargs: None)
+    monkeypatch.setattr(dl, "cache_put", lambda key, value: stored.append(key))
+    monkeypatch.setattr(dl, "resolve_key", lambda key, refresh=False, **kwargs: {
+        "key": key, "status": "found", "groups": [],
+    })
+
+    dl.match_downloads(["movie:603692"])
+
+    assert stored == ["dl:v2:movie:603692"]
+
+
+def test_found_result_is_cached(monkeypatch):
+    key = "movie:603693"
+    calls = []
+
+    def resolve(key, refresh=False, **kwargs):
+        calls.append(key)
+        return {"key": key, "status": "found", "groups": []}
+
+    monkeypatch.setattr(dl, "resolve_key", resolve)
+
+    first = dl.match_downloads([key])
+    second = dl.match_downloads([key])
+
+    assert first[0]["status"] == second[0]["status"] == "found"
+    assert calls == [key]
+
+
+def test_pending_and_error_results_are_retried(monkeypatch):
+    calls = {"pending": 0, "error": 0}
+    status_by_key = {
+        "movie:700001": "pending",
+        "movie:700002": "error",
+    }
+
+    def resolve(key, refresh=False, **kwargs):
+        status = status_by_key[key]
+        calls[status] += 1
+        return {"key": key, "status": status}
+
+    monkeypatch.setattr(dl, "resolve_key", resolve)
+
+    for key, status in status_by_key.items():
+        first = dl.match_downloads([key])
+        second = dl.match_downloads([key])
+        assert first[0]["status"] == second[0]["status"] == status
+
+    assert calls == {"pending": 2, "error": 2}
+
+
+def test_batch_normalizes_deduplicates_and_limits_unique_keys(monkeypatch):
+    def resolve(key, refresh=False, **kwargs):
+        return {"key": key, "status": "none"}
+
+    monkeypatch.setattr(dl, "resolve_key", resolve)
+    keys = ["", None, " movie:1 ", "movie:1"]
+    keys.extend("movie:%d" % number for number in range(2, 50))
+
+    items = dl.match_downloads(keys)
+
+    expected = ["movie:%d" % number for number in range(1, 41)]
+    assert [item["key"] for item in items] == expected
+    assert len({item["key"] for item in items}) == dl.MAX_KEYS
+
+
+def test_completed_future_exception_is_isolated_per_key(monkeypatch):
+    def resolve(key, refresh=False, **kwargs):
+        if key == "movie:800001":
+            raise RuntimeError("boom")
+        return {"key": key, "status": "found", "groups": []}
+
+    monkeypatch.setattr(dl, "resolve_key", resolve)
+
+    items = dl.match_downloads(["movie:800001", "movie:800002"], refresh=True)
+    by_key = {item["key"]: item for item in items}
+
+    assert by_key["movie:800001"]["status"] == "error"
+    assert "boom" in by_key["movie:800001"]["error"]
+    assert by_key["movie:800002"]["status"] == "found"
+
+
+def test_found_result_survives_cache_write_failure(monkeypatch):
+    key = "movie:700003"
+    monkeypatch.setattr(dl, "cache_get", lambda *args, **kwargs: None)
+    monkeypatch.setattr(dl, "resolve_key", lambda key, refresh=False, **kwargs: {
+        "key": key, "status": "found", "groups": [],
+    })
+
+    def failing_cache_put(key, value):
+        raise FileNotFoundError("cache directory removed")
+
+    monkeypatch.setattr(dl, "cache_put", failing_cache_put)
+
+    items = dl.match_downloads([key], refresh=True)
+
+    assert items[0]["status"] == "found"
+
+
+def test_corrupt_cache_shape_is_ignored(monkeypatch):
+    key = "movie:700004"
+    calls = []
+
+    def resolve(key, refresh=False, **kwargs):
+        calls.append(key)
+        return {"key": key, "status": "none"}
+
+    monkeypatch.setattr(dl, "cache_get", lambda *args, **kwargs: ["not", "a", "payload"])
+    monkeypatch.setattr(dl, "resolve_key", resolve)
+
+    items = dl.match_downloads([key])
+
+    assert items[0]["status"] == "none"
+    assert calls == [key]
+
+
+def test_cached_keys_survive_a_saturated_worker_pool(monkeypatch):
+    release = threading.Event()
+    started = []
+    cache_reads = []
+    cached = {
+        "movie:%d" % n: {"key": "movie:%d" % n, "status": "found", "groups": [], "cachedAt": time.time()}
+        for n in range(5, 9)
+    }
+
+    def slow_resolve(key, refresh=False, **kwargs):
+        started.append(key)
+        release.wait(1.0)
+        return {"key": key, "status": "found", "groups": []}
+
+    def fake_cache_get(key, ttl):
+        cache_reads.append(key)
+        value = cached.get(key[6:])
+        return dict(value) if value else None
+
+    monkeypatch.setattr(dl, "DOWNLOAD_DEADLINE_SEC", 0.05)
+    monkeypatch.setattr(dl, "resolve_key", slow_resolve)
+    monkeypatch.setattr(dl, "cache_get", fake_cache_get)
+    monkeypatch.setattr(dl, "cache_put", lambda *args, **kwargs: None)
+
+    try:
+        items = dl.match_downloads(["movie:%d" % n for n in range(1, 9)])
+    finally:
+        release.set()
+
+    by_key = {item["key"]: item for item in items}
+    assert len(started) <= 4
+    assert all(by_key["movie:%d" % n]["status"] == "found" for n in range(5, 9))
+    assert "dl:v2:movie:5" in cache_reads
+
+
+def test_match_downloads_returns_at_deadline_and_marks_unfinished_pending(monkeypatch):
+    release = threading.Event()
+    started = threading.Event()
+    finished = threading.Event()
+
+    def slow_resolve(key, refresh=False, **kwargs):
+        started.set()
+        try:
+            release.wait(1.0)
+            return {"key": key, "status": "found", "groups": []}
+        finally:
+            finished.set()
+
+    monkeypatch.setattr(dl, "DOWNLOAD_DEADLINE_SEC", 0.03)
+    monkeypatch.setattr(dl, "resolve_key", slow_resolve)
+
+    started_at = time.monotonic()
+    try:
+        items = dl.match_downloads(["movie:900001"], refresh=True)
+    finally:
+        release.set()
+    elapsed = time.monotonic() - started_at
+
+    assert started.is_set()
+    assert 0.02 <= elapsed < 0.3
+    assert items[0]["status"] == "pending"
+    assert finished.wait(1.0)
+
+
+def test_metadata_uses_remaining_deadline_for_tmdb(monkeypatch):
+    captured = {}
+
+    def tmdb_get(path, params=None, cache_ttl=1800, cache_key_extra="", timeout=35):
+        captured["timeout"] = timeout
+        return {"title": "John Wick: Chapter 4", "release_date": "2023-05-24"}
+
+    monkeypatch.setattr(dl, "tmdb_get", tmdb_get)
+    monkeypatch.setattr(dl.time, "monotonic", lambda: 100.0)
+    budget = 0.2
+    deadline = 100.0 + budget
+
+    dl.metadata({"kind": "movie", "source": "tmdb", "id": 603692}, deadline=deadline)
+
+    assert abs(captured["timeout"] - budget) < 0.001
+
+
+def test_source_request_uses_remaining_deadline_timeout(monkeypatch):
+    captured = {}
+
+    class Response:
+        status = 200
+        headers = {}
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def read(self):
+            return b"{}"
+
+    def urlopen(request, timeout=None):
+        captured["timeout"] = timeout
+        return Response()
+
+    monkeypatch.setattr(dl, "_throttled", lambda: None)
+    monkeypatch.setattr(dl.urllib.request, "urlopen", urlopen)
+    monkeypatch.setattr(dl.time, "monotonic", lambda: 200.0)
+    budget = 0.2
+    deadline = 200.0 + budget
+
+    dl._get("https://www.myf2ms.top/example", deadline=deadline)
+
+    assert abs(captured["timeout"] - budget) < 0.001
+
+
+def test_throttle_sleeps_without_holding_http_lock(monkeypatch):
+    slept = []
+
+    def sleep(seconds):
+        slept.append(seconds)
+        assert not dl._HTTP_LOCK.locked()
+
+    monkeypatch.setattr(dl.time, "sleep", sleep)
+    monkeypatch.setattr(dl, "_LAST_REQUEST", time.monotonic())
+
+    dl._throttled()
+
+    assert slept and slept[0] > 0
+
+
+def test_tmdb_get_forwards_optional_timeout_to_fetch_json(monkeypatch):
+    captured = {}
+
+    def fetch_json(url, headers=None, timeout=35):
+        captured["timeout"] = timeout
+        return {"ok": True}
+
+    monkeypatch.setattr(sr_http, "fetch_json", fetch_json)
+    monkeypatch.setattr(sr_http, "cache_get", lambda *args, **kwargs: None)
+
+    result = sr_http.tmdb_get("/movie/603692", timeout=0.25)
+
+    assert result == {"ok": True}
+    assert captured["timeout"] == 0.25

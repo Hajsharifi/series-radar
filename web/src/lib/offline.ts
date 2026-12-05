@@ -63,7 +63,11 @@ function prune() {
   }
 }
 
-export async function cachedFetchJson<T>(url: string, timeoutMs = TIMEOUT_MS): Promise<T> {
+export async function cachedFetchJson<T>(
+  url: string,
+  timeoutMs = TIMEOUT_MS,
+  shouldCache: (data: T) => boolean = () => true,
+): Promise<T> {
   const key = PREFIX + url;
   let cached: { at: number; data: T } | null = null;
   try {
@@ -83,11 +87,13 @@ export async function cachedFetchJson<T>(url: string, timeoutMs = TIMEOUT_MS): P
       throw failure;
     }
     const data = (await response.json()) as T;
-    try {
-      localStorage.setItem(key, JSON.stringify({ at: Date.now(), data }));
-      prune();
-    } catch {
-      /* storage may be full */
+    if (shouldCache(data)) {
+      try {
+        localStorage.setItem(key, JSON.stringify({ at: Date.now(), data }));
+        prune();
+      } catch {
+        /* storage may be full */
+      }
     }
     setState({ offline: false });
     return data;

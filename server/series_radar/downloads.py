@@ -8,15 +8,16 @@ cacheable, normalised payload. A source or network failure is reported as
 "no link available".
 """
 
+import concurrent.futures
 import datetime as dt
 import hashlib
 import html as htmlmod
 import json
 import re
 import sys
-import concurrent.futures
 import threading
 import time
+import unicodedata
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -30,9 +31,10 @@ SOURCE = "https://www.myf2ms.top"
 SOURCE_UA = UA + " SeriesRadar/1.0"
 TIMEOUT = 18
 MAX_KEYS = 40
-CACHE_PREFIX = "dl:v1:"
+CACHE_PREFIX = "dl:v2:"
 CACHE_FOUND = 1800
 CACHE_NONE = 900
+CACHEABLE_STATUSES = frozenset(("found", "none"))
 MIN_INTERVAL = 0.7
 
 _HTTP_LOCK = threading.Lock()
@@ -183,6 +185,61 @@ def _slug(text):
 
 def _tokens(text):
     return set(part for part in _slug(text).split("-") if len(part) > 1)
+
+
+_SEQUEL_NUMBER = re.compile(
+    r"(?:^|\b)(?:chapter|part|volume|vol)\s*[-:]?\s*(\d{1,2})(?:\b|$)",
+    re.I,
+)
+_TRAILING_NUMBER = re.compile(r"(?:^|[\s:._-])(\d{1,2})(?=$|[\s:._-])")
+_NUMBER_WORDS = {
+    "one": "1", "two": "2", "three": "3", "four": "4", "five": "5",
+    "six": "6", "seven": "7", "eight": "8", "nine": "9", "ten": "10",
+}
+_NUMBER_WORDS = {
+    word: str(value) for value, word in enumerate(
+        (
+            "zero", "one", "two", "three", "four", "five", "six", "seven",
+            "eight", "nine", "ten", "eleven", "twelve", "thirteen",
+            "fourteen", "fifteen", "sixteen", "seventeen", "eighteen",
+            "nineteen", "twenty",
+        )
+    )
+}
+
+
+def _ascii_digits(text):
+    normalized = unicodedata.normalize("NFKC", htmlmod.unescape(text or "")).translate(
+        str.maketrans("۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩", "01234567890123456789")
+    )
+    normalized = re.sub(r"\d+\.\d+", " ", normalized)
+    return re.sub(
+        r"\b(" + "|".join(_NUMBER_WORDS) + r")\b",
+        lambda match: _NUMBER_WORDS[match.group(1).lower()],
+        normalized,
+        flags=re.I,
+    )
+
+
+def _sequel_number(text):
+    """Return an explicit sequel number, ignoring release years."""
+    normalized = _ascii_digits(text)
+    normalized = re.sub(
+        r"\b(one|two|three|four|five|six|seven|eight|nine|ten)\b",
+        lambda match: _NUMBER_WORDS[match.group(1).lower()],
+        normalized,
+        flags=re.I,
+    )
+    normalized = re.sub(r"\d+\.\d+", " ", normalized)
+    match = _SEQUEL_NUMBER.search(normalized)
+    if match:
+        return int(match.group(1))
+    trailing = _TRAILING_NUMBER.findall(normalized)
+    if trailing:
+        number = int(trailing[-1])
+        if number <= 99:
+            return number
+    return None
 
 
 def _label_value(fragment, label):
@@ -562,14 +619,22 @@ print("[series-radar] download parser: %s" % fastparse.origin(), file=sys.stderr
 def _throttled():
     global _LAST_REQUEST
     with _HTTP_LOCK:
-        wait = MIN_INTERVAL - (time.monotonic() - _LAST_REQUEST)
-        if wait > 0:
-            time.sleep(wait)
-        _LAST_REQUEST = time.monotonic()
+        now = time.monotonic()
+        wait = max(0.0, MIN_INTERVAL - (now - _LAST_REQUEST))
+        _LAST_REQUEST = now + wait
+    if wait > 0:
+        time.sleep(wait)
 
 
-def _get(url, headers=None, timeout=TIMEOUT):
+def _remaining_timeout(deadline, default):
+    if deadline is None:
+        return default
+    return max(0.001, min(default, deadline - time.monotonic()))
+
+
+def _get(url, headers=None, timeout=TIMEOUT, deadline=None):
     _throttled()
+    timeout = _remaining_timeout(deadline, timeout)
     request = urllib.request.Request(url, headers=dict(headers or {}, **{"User-Agent": SOURCE_UA}))
     try:
         with urllib.request.urlopen(request, timeout=timeout) as response:
@@ -582,14 +647,14 @@ def _get(url, headers=None, timeout=TIMEOUT):
         raise SourceError("source unreachable: %s" % error) from error
 
 
-def fetch_page(url, refresh=False):
+def fetch_page(url, refresh=False, deadline=None):
     """Fetch a Film2Media page, using a cached body on a 304 response."""
     key = "f2m:html:" + hashlib.sha1(url.encode("utf-8")).hexdigest()
     cached = cache_get(key, CACHE_FOUND)
     headers = {"Accept": "text/html,application/xhtml+xml", "Accept-Language": "fa-IR,en;q=0.8"}
     if cached and not refresh and cached.get("etag"):
         headers["If-None-Match"] = cached["etag"]
-    status, response_headers, body = _get(url, headers)
+    status, response_headers, body = _get(url, headers, deadline=deadline)
     if status == 304 and cached:
         return cached["html"]
     if status != 200:
@@ -606,7 +671,7 @@ def fetch_page(url, refresh=False):
     return page
 
 
-def _search(kind, query, refresh=False):
+def _search(kind, query, refresh=False, deadline=None):
     query = (query or "").strip()
     if len(query) < 3:
         return []
@@ -620,7 +685,7 @@ def _search(kind, query, refresh=False):
         cached = cache_get(key, CACHE_FOUND)
         if cached is not None:
             return cached
-    status, _, body = _get(url)
+    status, _, body = _get(url, deadline=deadline)
     if status != 200:
         if status == 404:
             return []
@@ -639,7 +704,7 @@ def _search(kind, query, refresh=False):
     return results
 
 
-def _search_html(kind, query, refresh=False):
+def _search_html(kind, query, refresh=False, deadline=None):
     """Fallback for pages the REST search does not expose."""
     url = SOURCE + ("/series/" if kind == "series" else "/") + "?" + urllib.parse.urlencode({"s": query})
     key = "f2m:htmlsearch:" + kind + ":" + hashlib.sha1(query.lower().encode("utf-8")).hexdigest()
@@ -647,7 +712,7 @@ def _search_html(kind, query, refresh=False):
         cached = cache_get(key, CACHE_FOUND)
         if cached is not None:
             return cached
-    status, _, body = _get(url)
+    status, _, body = _get(url, deadline=deadline)
     if status != 200:
         return []
     page = body.decode("utf-8", "ignore")
@@ -672,10 +737,11 @@ def _search_html(kind, query, refresh=False):
 # Metadata resolution and matching
 # ---------------------------------------------------------------------------
 
-def metadata(spec, refresh=False):
+def metadata(spec, refresh=False, deadline=None):
     if spec["kind"] == "movie":
         data = tmdb_get("/movie/%d" % spec["id"], {"language": "en-US"},
-                        cache_ttl=86400, cache_key_extra="dl")
+                        cache_ttl=86400, cache_key_extra="dl",
+                        timeout=_remaining_timeout(deadline, 35))
         return {
             "title": data.get("title") or "",
             "original": data.get("original_title") or "",
@@ -683,7 +749,8 @@ def metadata(spec, refresh=False):
         }
     if spec["source"] == "tmdb":
         data = tmdb_get("/tv/%d" % spec["id"], {"language": "en-US"},
-                        cache_ttl=86400, cache_key_extra="dl")
+                        cache_ttl=86400, cache_key_extra="dl",
+                        timeout=_remaining_timeout(deadline, 35))
         return {
             "title": data.get("name") or "",
             "original": data.get("original_name") or "",
@@ -700,7 +767,11 @@ def _matches_movie(candidate, names, year):
         return False
     text = htmlmod.unescape(candidate.get("title") or "") + " " + slug
     haystack = _tokens(text)
+    candidate_number = _sequel_number(text)
     for name in names:
+        expected_number = _sequel_number(name)
+        if expected_number is not None and candidate_number != expected_number:
+            continue
         needles = _tokens(name)
         if not needles:
             continue
@@ -732,67 +803,100 @@ def _not_found(key, meta=None, reason="no-match"):
     return payload
 
 
-def resolve_key(key, refresh=False):
+def _collect_candidates(kind, names, searcher, refresh, deadline):
+    candidates = []
+    seen = set()
+    for name in names[:2]:
+        if deadline is None:
+            found = searcher(kind, name, refresh)
+        else:
+            found = searcher(kind, name, refresh, deadline=deadline)
+        for item in found or []:
+            url = item.get("url") or ""
+            if not url or url in seen:
+                continue
+            seen.add(url)
+            candidates.append(item)
+        if candidates:
+            break
+    return candidates
+
+
+def _payload_from_candidates(candidates, spec, names, meta, key, refresh, deadline):
+    for candidate in candidates[:8]:
+        if spec["kind"] == "movie":
+            matched = _matches_movie(candidate, names, meta.get("year"))
+        else:
+            matched = _matches_series(candidate, names)
+        if not matched:
+            continue
+        if deadline is None:
+            page = fetch_page(candidate["url"], refresh)
+        else:
+            page = fetch_page(candidate["url"], refresh, deadline=deadline)
+        if not page:
+            continue
+        if spec["kind"] == "movie":
+            groups = parse_movie_page(page)
+            groups = filter_movie_groups(groups)
+            if not groups:
+                continue
+            payload = {
+                "key": key, "status": "found", "checkedAt": _now(),
+                "source": {"kind": "movie", "title": meta["title"] or meta["original"],
+                           "url": candidate["url"]},
+                "groups": groups,
+                "qualityReleased": has_good_quality_movie(groups),
+            }
+            return normalize_download_payload(payload)
+        seasons = parse_series_page(page)
+        seasons = filter_series_seasons(seasons)
+        if not seasons:
+            continue
+        payload = {
+            "key": key, "status": "found", "checkedAt": _now(),
+            "source": {"kind": "series", "title": meta["title"] or meta["original"],
+                       "url": candidate["url"]},
+            "seasons": seasons,
+            "qualityReleased": has_good_quality_series(seasons),
+        }
+        return normalize_download_payload(payload)
+    return None
+
+
+def resolve_key(key, refresh=False, deadline=None):
     spec = parse_key(key)
     if not spec:
         return _not_found(key, reason="invalid-key")
     try:
-        meta = metadata(spec, refresh)
+        if deadline is None:
+            meta = metadata(spec, refresh)
+        else:
+            meta = metadata(spec, refresh, deadline=deadline)
         names = []
         for value in (meta.get("original"), meta.get("title")):
             if value and value not in names:
                 names.append(value)
         if not names:
             return _not_found(key, meta)
-        candidates = []
-        for name in names[:2]:
-            for item in _search(spec["kind"], name, refresh):
-                if item["url"] not in [old["url"] for old in candidates]:
-                    candidates.append(item)
-            if candidates:
-                break
-        if not candidates:
-            for name in names[:2]:
-                for item in _search_html(spec["kind"], name, refresh):
-                    if item["url"] not in [old["url"] for old in candidates]:
-                        candidates.append(item)
-                if candidates:
-                    break
-        for candidate in candidates[:8]:
-            if spec["kind"] == "movie":
-                matched = _matches_movie(candidate, names, meta.get("year"))
-            else:
-                matched = _matches_series(candidate, names)
-            if not matched:
-                continue
-            page = fetch_page(candidate["url"], refresh)
-            if not page:
-                continue
-            if spec["kind"] == "movie":
-                groups = parse_movie_page(page)
-                groups = filter_movie_groups(groups)
-                if not groups:
-                    continue
-                payload = {
-                    "key": key, "status": "found", "checkedAt": _now(),
-                    "source": {"kind": "movie", "title": meta["title"] or meta["original"],
-                               "url": candidate["url"]},
-                    "groups": groups,
-                    "qualityReleased": has_good_quality_movie(groups),
-                }
-                return normalize_download_payload(payload)
-            seasons = parse_series_page(page)
-            seasons = filter_series_seasons(seasons)
-            if not seasons:
-                continue
-            payload = {
-                "key": key, "status": "found", "checkedAt": _now(),
-                "source": {"kind": "series", "title": meta["title"] or meta["original"],
-                           "url": candidate["url"]},
-                "seasons": seasons,
-                "qualityReleased": has_good_quality_series(seasons),
-            }
-            return normalize_download_payload(payload)
+
+        candidates = _collect_candidates(spec["kind"], names, _search, refresh, deadline)
+        payload = _payload_from_candidates(
+            candidates, spec, names, meta, key, refresh, deadline
+        )
+        if payload is not None:
+            return payload
+
+        # REST search can return plausible but unrelated titles. Always try the
+        # HTML search when the REST candidates did not yield a usable payload.
+        candidates = _collect_candidates(
+            spec["kind"], names, _search_html, refresh, deadline
+        )
+        payload = _payload_from_candidates(
+            candidates, spec, names, meta, key, refresh, deadline
+        )
+        if payload is not None:
+            return payload
         return _not_found(key, meta)
     except SourceError as error:
         return {"key": key, "status": "error", "checkedAt": _now(), "error": str(error)}
@@ -810,56 +914,112 @@ def match_downloads(keys, refresh=False):
     """Resolve up to MAX_KEYS stable keys, preferring the local cache.
 
     Resolution runs in a small thread pool so a slow key cannot block the
-    whole batch; a global deadline turns the remaining keys into "pending"
-    results instead of making the client wait (and abort) forever.
+    whole batch; a global deadline returns the remaining keys as "pending"
+    instead of making the client wait (and abort) forever.
     """
     if not isinstance(keys, (list, tuple)):
         return []
-    cleaned = [str(k).strip()[:120] for k in list(keys)[:MAX_KEYS]]
-    cleaned = [k for k in cleaned if k]
 
     unique = []
     seen = set()
-    for key in cleaned:
-        if key in seen:
+    for raw_key in keys:
+        if raw_key is None:
+            continue
+        key = str(raw_key).strip()[:120]
+        if not key or key in seen:
             continue
         seen.add(key)
         unique.append(key)
+        if len(unique) >= MAX_KEYS:
+            break
 
     deadline = time.monotonic() + DOWNLOAD_DEADLINE_SEC
     results_map = {}
 
-    def resolve_one(key):
-        if time.monotonic() > deadline:
-            return key, {"key": key, "status": "pending", "checkedAt": _now()}
-        cached = None if refresh else cache_get(CACHE_PREFIX + key, CACHE_FOUND)
+    def cached_result(key):
+        if refresh:
+            return None
+        cached = cache_get(CACHE_PREFIX + key, CACHE_FOUND)
+        if not isinstance(cached, dict) or cached.get("status") not in CACHEABLE_STATUSES:
+            return None
+        ttl = CACHE_NONE if cached.get("status") == "none" else CACHE_FOUND
+        if time.time() - cached.get("cachedAt", 0) > ttl:
+            return None
+        out = {k: v for k, v in cached.items() if k != "cachedAt"}
+        out.setdefault("key", key)
+        try:
+            normalize_download_payload(out)
+        except Exception:
+            pass
+        return out
+
+    # Serve cache hits synchronously before the worker pool. Otherwise four
+    # slow uncached keys can saturate the pool and turn already-cached keys
+    # into false "pending" results.
+    pending_keys = []
+    for key in unique:
+        cached = cached_result(key)
         if cached is not None:
-            ttl = CACHE_NONE if cached.get("status") == "none" else CACHE_FOUND
-            if time.time() - cached.get("cachedAt", 0) <= ttl:
-                out = {k: v for k, v in cached.items() if k != "cachedAt"}
-                try:
-                    normalize_download_payload(out)
-                except Exception:
-                    pass
-                return key, out
-        payload = resolve_key(key, refresh)
-        if payload.get("status") != "error":
+            results_map[key] = cached
+        else:
+            pending_keys.append(key)
+
+    def resolve_one(key):
+        if time.monotonic() >= deadline:
+            return key, {"key": key, "status": "pending", "checkedAt": _now()}
+        cached = cached_result(key)
+        if cached is not None:
+            return key, cached
+        payload = resolve_key(key, refresh, deadline=deadline)
+        if time.monotonic() >= deadline and payload.get("status") not in CACHEABLE_STATUSES:
+            return key, {"key": key, "status": "pending", "checkedAt": _now()}
+        if payload.get("status") in CACHEABLE_STATUSES:
             to_cache = dict(payload)
             to_cache["cachedAt"] = time.time()
-            cache_put(CACHE_PREFIX + key, to_cache)
+            try:
+                cache_put(CACHE_PREFIX + key, to_cache)
+            except OSError:
+                pass
         return key, payload
 
-    with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
-        futures = [pool.submit(resolve_one, key) for key in unique]
-        for future in concurrent.futures.as_completed(futures):
+    def resolve_safe(key):
+        try:
+            return resolve_one(key)
+        except Exception as error:  # isolate one key's failure from the batch
+            return key, {
+                "key": key,
+                "status": "error",
+                "checkedAt": _now(),
+                "error": str(error),
+            }
+
+    executor = concurrent.futures.ThreadPoolExecutor(max_workers=4)
+    futures = {
+        executor.submit(resolve_safe, key): key
+        for key in pending_keys
+    }
+    try:
+        remaining = max(0.0, deadline - time.monotonic())
+        done, not_done = concurrent.futures.wait(futures, timeout=remaining)
+        for future in done:
+            key = futures[future]
             try:
-                key, payload = future.result()
+                _, payload = future.result()
                 results_map[key] = payload
             except Exception as error:
-                pass
+                results_map[key] = {
+                    "key": key,
+                    "status": "error",
+                    "checkedAt": _now(),
+                    "error": str(error),
+                }
+        for future in not_done:
+            future.cancel()
+    finally:
+        executor.shutdown(wait=False, cancel_futures=True)
 
     for key in unique:
         if key not in results_map:
             results_map[key] = {"key": key, "status": "pending", "checkedAt": _now()}
 
-    return [results_map[key] for key in cleaned]
+    return [results_map[key] for key in unique]

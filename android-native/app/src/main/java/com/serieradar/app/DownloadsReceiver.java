@@ -90,12 +90,17 @@ public final class DownloadsReceiver {
         boolean quiet = isQuiet(quietSettings);
         int notifications = 0;
         int notifiedTotal = prefs.getInt(DownloadsScheduler.KEY_NOTIFIED, 0);
+        boolean successfulCheck = true;
 
         for (int i = 0; i < results.length(); i++) {
             JSONObject result = results.optJSONObject(i);
             if (result == null) continue;
+            String status = result.optString("status");
+            if ("pending".equals(status) || "error".equals(status)) {
+                successfulCheck = false;
+            }
             String key = result.optString("key", "");
-            if (key.isEmpty() || !"found".equals(result.optString("status"))) continue;
+            if (key.isEmpty() || !"found".equals(status)) continue;
             JSONArray ids = collectLinks(result);
             if (ids.length() == 0) continue;
             if (quiet) continue; // leave ids unseen; the next hourly run will report them
@@ -147,7 +152,7 @@ public final class DownloadsReceiver {
         prefs.edit()
                 .putString(DownloadsScheduler.KEY_SEEN, seen.toString())
                 .putInt(DownloadsScheduler.KEY_NOTIFIED, notifiedTotal)
-                .putBoolean(DownloadsScheduler.KEY_LAST_OK, true)
+                .putBoolean(DownloadsScheduler.KEY_LAST_OK, successfulCheck)
                 .apply();
     }
 

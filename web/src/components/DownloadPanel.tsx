@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Check, Copy, Download, ExternalLink, RefreshCw, ChevronDown } from "lucide-react";
+import { Check, Copy, Download, ExternalLink, RefreshCw, ChevronDown, Clock3 } from "lucide-react";
 import { useDownloads } from "../hooks/useDownloads";
 import { openExternalUrl } from "../lib/native";
 import { relativeSyncLabel, toPersianDigits } from "../lib/date";
@@ -321,6 +321,32 @@ export function DownloadPanel({
         <div className="rounded-xl border border-amber-400/15 bg-amber-500/8 px-3 py-2 text-caption text-amber-200">
           <p>منبع دانلود در دسترس نیست؛ دوباره تلاش کنید.</p>
           <button type="button" onClick={refresh} className="mt-1.5 underline underline-offset-2">
+            تلاش دوباره
+          </button>
+        </div>
+      )}
+      {payload?.status === "pending" && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="rounded-xl border border-sky-400/20 bg-sky-500/8 px-3 py-2.5"
+        >
+          <div className="flex items-start gap-2">
+            <Clock3 className="mt-0.5 h-4 w-4 shrink-0 text-sky-300" strokeWidth={1.8} />
+            <div>
+              <p className="text-caption text-sky-100">بررسی لینک‌های دانلود هنوز کامل نشده است.</p>
+              <p className="mt-1 text-micro text-sky-200/70">
+                این وضعیت موقتی است؛ چند لحظه بعد دوباره بررسی کنید.
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={refresh}
+            disabled={refreshing}
+            className="mt-2 inline-flex items-center gap-1.5 text-micro text-sky-200 underline underline-offset-2 hover:text-white disabled:opacity-50"
+          >
+            <RefreshCw className={`h-3.5 w-3.5 ${refreshing ? "animate-spin" : ""}`} strokeWidth={1.8} />
             تلاش دوباره
           </button>
         </div>

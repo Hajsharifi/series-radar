@@ -88,9 +88,11 @@ export interface DownloadSource {
   url: string;
 }
 
+export type DownloadStatus = "found" | "none" | "pending" | "error";
+
 export interface DownloadPayload {
   key: string;
-  status: "found" | "none" | "error";
+  status: DownloadStatus;
   checkedAt: string;
   error?: string;
   reason?: string;
@@ -104,6 +106,14 @@ export interface DownloadsResponse {
   items: DownloadPayload[];
 }
 
+/** Temporary/error outcomes must never become an offline snapshot. */
+export function isCacheableDownloadsResponse(data: DownloadsResponse): boolean {
+  const items = data.items ?? [];
+  return items.length > 0 && items.every(
+    (item) => item?.status === "found" || item?.status === "none",
+  );
+}
+
 /** Fetches one batch; source errors are returned per key, not thrown. */
 export async function fetchDownloads(
   keys: string[],
@@ -114,7 +124,11 @@ export async function fetchDownloads(
   const url = apiUrl(
     `/api/downloads/match?keys=${encodeURIComponent(unique.join(","))}${refresh ? "&refresh=1" : ""}`,
   );
-  const data = await cachedFetchJson<DownloadsResponse>(url, 25000);
+  const data = await cachedFetchJson<DownloadsResponse>(
+    url,
+    25000,
+    isCacheableDownloadsResponse,
+  );
   const result: Record<string, DownloadPayload> = {};
   for (const item of data.items ?? []) {
     if (!item?.key) continue;
@@ -141,7 +155,7 @@ export async function fetchDownloads(
 /** All direct links in a payload, regardless of movie/series shape.
  * Returns unique links based on stable fingerprint ID. */
 export function payloadLinks(payload: DownloadPayload | undefined): DownloadLink[] {
-  if (!payload) return [];
+  if (!payload || payload.status !== "found") return [];
   const linkMap = new Map<string, DownloadLink>();
   for (const group of payload.groups ?? []) {
     for (const item of group.items ?? []) {
@@ -165,7 +179,7 @@ export function payloadLinkCount(payload: DownloadPayload | undefined): number {
 /** True when the payload contains at least one 720/1080 (incl. x265) non-cinema
  *  quality — i.e. the movie's good-quality release is actually out. */
 export function hasGoodQuality(payload: DownloadPayload | undefined): boolean {
-  if (!payload) return false;
+  if (!payload || payload.status !== "found") return false;
   if (payload.qualityReleased === true) return true;
   const re = /\b(720|1080)\b/i;
   const check = (q?: string | null) => !!q && !isCinemaRipQuality(q) && re.test(q);
