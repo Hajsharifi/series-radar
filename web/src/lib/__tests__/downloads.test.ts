@@ -1,4 +1,5 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, expectTypeOf, it, vi } from "vitest";
+import type { DownloadPayload, DownloadStatus, DownloadsResponse } from "../downloads";
 
 class MemoryStorage {
   private data = new Map<string, string>();
@@ -22,6 +23,94 @@ beforeEach(() => {
     configurable: true,
   });
   vi.resetModules();
+});
+
+describe("download payload status contract", () => {
+  it("supports found, none, pending, and error outcomes", () => {
+    expectTypeOf<DownloadStatus>().toEqualTypeOf<"found" | "none" | "pending" | "error">();
+  });
+
+  it("does not cache pending or error download responses", async () => {
+    const dl = await import("../downloads");
+    const response = (status: DownloadStatus): DownloadsResponse => ({
+      items: [{ key: `movie:${status}`, status, checkedAt: "2026-11-19T00:00:00Z" }],
+    });
+
+    expect(dl.isCacheableDownloadsResponse(response("found"))).toBe(true);
+    expect(dl.isCacheableDownloadsResponse(response("none"))).toBe(true);
+    expect(dl.isCacheableDownloadsResponse(response("pending"))).toBe(false);
+    expect(dl.isCacheableDownloadsResponse(response("error"))).toBe(false);
+  });
+
+  it("does not persist pending or error responses in the offline snapshot", async () => {
+    const dl = await import("../downloads");
+    const offline = await import("../offline");
+    const url = "https://api.test/api/downloads/match?keys=movie:1";
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        items: [{ key: "movie:1", status: "pending", checkedAt: "2026-11-19T00:00:00Z" }],
+      }),
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    try {
+      await offline.cachedFetchJson(url, 1000, dl.isCacheableDownloadsResponse);
+      expect(localStorage.getItem("sr:net:v1:" + url)).toBeNull();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("does not persist pending responses through the offline cache wrapper", async () => {
+    const dl = await import("../downloads");
+    const offline = await import("../offline");
+    const url = "https://api.test/downloads?keys=movie:1";
+    const pending = { items: [{ key: "movie:1", status: "pending", checkedAt: "2026-11-19T00:00:00Z" }] };
+    const found = { items: [{ key: "movie:1", status: "found", checkedAt: "2026-11-19T00:00:00Z" }] };
+    const fetchMock = vi.fn().mockResolvedValue({ ok: true, json: async () => pending });
+
+    vi.stubGlobal("fetch", fetchMock);
+    try {
+      await offline.cachedFetchJson(url, 1000, dl.isCacheableDownloadsResponse);
+      expect(localStorage.getItem("sr:net:v1:" + url)).toBeNull();
+
+      fetchMock.mockResolvedValue({ ok: true, json: async () => found });
+      await offline.cachedFetchJson(url, 1000, dl.isCacheableDownloadsResponse);
+      expect(localStorage.getItem("sr:net:v1:" + url)).not.toBeNull();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("only exposes links and seen markers for found payloads", async () => {
+    const dl = await import("../downloads");
+    const link = { id: "a", url: "https://x/a.mkv", label: "دانلود", filename: "a.mkv" };
+    const payload = (status: DownloadStatus): DownloadPayload => ({
+      key: `movie:${status}`,
+      status,
+      checkedAt: "2026-11-19T00:00:00Z",
+      groups: [{
+        id: "g",
+        label: "دوبله",
+        kind: "dubbled",
+        items: [{ id: "i", quality: "1080p", links: [link] }],
+      }],
+    });
+
+    for (const status of ["found", "none", "pending", "error"] as const) {
+      const item = payload(status);
+      const expectedLinks = status === "found" ? [link] : [];
+      expect(dl.payloadLinks(item)).toEqual(expectedLinks);
+      expect(dl.payloadLinkCount(item)).toBe(expectedLinks.length);
+      expect(dl.unseenLinkIds(item.key, item)).toEqual(expectedLinks.map((entry) => entry.id));
+
+      dl.markDownloadsSeen(item.key, item);
+      if (status !== "found") {
+        expect(dl.unseenLinkIds(item.key, payload("found"))).toEqual(["a"]);
+      }
+    }
+  });
 });
 
 describe("download link helpers", () => {

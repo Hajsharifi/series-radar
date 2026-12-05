@@ -137,13 +137,85 @@ paths:
         - name: keys
           in: query
           required: true
-          schema: { type: string }
+          description: Comma-separated stable download keys.
+          schema:
+            type: string
+            example: series:tmdb:95396,movie:603692
+        - name: refresh
+          in: query
+          description: Set to `1` to bypass the server-side matcher cache.
+          schema:
+            type: string
+            enum: ["0", "1"]
       responses:
         "200":
-          description: Download payloads
+          description: Download match results for each requested key.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DownloadMatchResponse"
   /api/metrics:
     get:
       summary: Runtime metrics (requests, errors, latency, cache)
       responses:
         "200":
           description: Metrics snapshot
+components:
+  schemas:
+    DownloadMatchItem:
+      type: object
+      required: [key, status, checkedAt]
+      properties:
+        key:
+          type: string
+          description: Stable key represented by this result.
+          example: series:tmdb:95396
+        status:
+          type: string
+          enum: [found, none, pending, error]
+          description: >-
+            Match result. `pending` is temporary: no links are available yet,
+            the result is not equivalent to `none`, and the client may retry.
+        checkedAt:
+          type: string
+          format: date-time
+          description: Time at which the server checked this key.
+        error:
+          type: string
+          description: Error detail when status is `error`.
+        reason:
+          type: string
+          description: Optional reason for a non-found result.
+        query:
+          type: array
+          description: Titles used for the source search.
+          items:
+            type: string
+        source:
+          type: object
+          description: Resolved source metadata when status is `found`.
+          additionalProperties: true
+        groups:
+          type: array
+          description: Movie download groups when status is `found`.
+          items:
+            type: object
+            additionalProperties: true
+        seasons:
+          type: array
+          description: Series seasons when status is `found`.
+          items:
+            type: object
+            additionalProperties: true
+        qualityReleased:
+          type: boolean
+          description: Whether a good 720p/1080p non-cinema quality exists.
+    DownloadMatchResponse:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          description: One result for each requested stable key.
+          items:
+            $ref: "#/components/schemas/DownloadMatchItem"

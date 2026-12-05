@@ -21,7 +21,7 @@ def fetch_text(url, timeout=35):
         return response.read().decode("utf-8", "ignore")
 
 
-def tmdb_get(path, params=None, cache_ttl=1800, cache_key_extra=""):
+def tmdb_get(path, params=None, cache_ttl=1800, cache_key_extra="", timeout=35):
     query = dict(params or {})
     key = "tmdb_" + path.strip("/").replace("/", "_") + "_" + cache_key_extra
     if not cache_key_extra:
@@ -32,7 +32,11 @@ def tmdb_get(path, params=None, cache_ttl=1800, cache_key_extra=""):
     url = TMDB + path
     if query:
         url += "?" + urllib.parse.urlencode(query)
-    data = fetch_json(url, headers={"Authorization": "Bearer " + TMDB_TOKEN, "Accept": "application/json"})
+    data = fetch_json(
+        url,
+        headers={"Authorization": "Bearer " + TMDB_TOKEN, "Accept": "application/json"},
+        timeout=timeout,
+    )
     cache_put(key, data)
     return data
 
