@@ -17,7 +17,10 @@ UA = (
     "(KHTML, like Gecko) Chrome/120.0 Safari/537.36"
 )
 
-os.makedirs(CACHE_DIR, exist_ok=True)
+try:
+    os.makedirs(CACHE_DIR, exist_ok=True)
+except OSError:
+    pass
 
 
 def load_tmdb_token():
@@ -36,6 +39,7 @@ TMDB_TOKEN = load_tmdb_token()
 TMDB_HEADERS = {"Authorization": "Bearer " + TMDB_TOKEN, "Accept": "application/json"}
 OMDB_API_KEY = os.environ.get("OMDB_API_KEY", "")
 CACHE_MAX_AGE = int(os.environ.get("SERIES_RADAR_CACHE_MAX_AGE", str(30 * 86400)))
+CACHE_TEMP_MAX_AGE = int(os.environ.get("SERIES_RADAR_CACHE_TEMP_MAX_AGE", str(3600)))
 
 
 def today_tehran():

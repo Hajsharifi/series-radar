@@ -13,7 +13,63 @@ paths:
       summary: Health check
       responses:
         "200":
-          description: OK
+          description: All required dependencies are healthy
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ok, tmdb, cache]
+                properties:
+                  ok:
+                    type: boolean
+                  tmdb:
+                    type: boolean
+                  cache:
+                    type: object
+                    required: [ok]
+                    properties:
+                      ok:
+                        type: boolean
+                      path:
+                        type: string
+                  time:
+                    type: string
+                    format: date-time
+              example:
+                ok: true
+                tmdb: true
+                cache:
+                  ok: true
+                  path: /opt/series-radar-api/cache
+        "503":
+          description: A required dependency is unavailable
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ok, tmdb, cache]
+                properties:
+                  ok:
+                    type: boolean
+                  tmdb:
+                    type: boolean
+                  cache:
+                    type: object
+                    required: [ok]
+                    properties:
+                      ok:
+                        type: boolean
+                      path:
+                        type: string
+                  time:
+                    type: string
+                    format: date-time
+              example:
+                ok: false
+                tmdb: true
+                cache:
+                  ok: false
+                  path: /opt/series-radar-api/cache
   /api/tv/upcoming:
     get:
       summary: Upcoming TV shows (merged discover queries)

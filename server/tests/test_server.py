@@ -8,8 +8,13 @@ import datetime as dt
 import importlib.util
 import os
 import pathlib
+import shutil
 import sys
 import tempfile
+import threading
+from concurrent.futures import ThreadPoolExecutor
+
+import pytest
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 os.environ.setdefault("SERIES_RADAR_HOME", tempfile.mkdtemp(prefix="series-radar-test-"))
@@ -145,6 +150,169 @@ def test_prune_cache_removes_only_stale_json(tmp_path, monkeypatch):
     server.prune_cache(force=True)
     assert not old.exists()
     assert fresh.exists()
+
+
+def test_box_office_recreates_removed_cache_directory(tmp_path, monkeypatch):
+    from series_radar import boxoffice
+
+    cache_dir = tmp_path / "cache"
+    monkeypatch.setattr(cache_module, "CACHE_DIR", str(cache_dir))
+    monkeypatch.setattr(boxoffice, "bom_latest_weekend", lambda: (None, None))
+    monkeypatch.setattr(boxoffice, "bom_year_world", lambda year: [])
+    monkeypatch.setattr(boxoffice, "tmdb_search", lambda title, year: None)
+    monkeypatch.setattr(boxoffice, "enrich_box_office", lambda payload: None)
+    cache_dir.mkdir()
+    cache_dir.rmdir()
+
+    payload = server.box_office(year="2026", force=True)
+
+    assert payload["year"] == "2026"
+    assert cache_dir.is_dir()
+    assert (cache_dir / "boxoffice_2026.json").exists()
+
+
+
+def test_cache_directory_is_recreated_after_removal(tmp_path, monkeypatch):
+    cache_dir = tmp_path / "cache"
+    monkeypatch.setattr(cache_module, "CACHE_DIR", str(cache_dir))
+
+    returned = cache_module.ensure_cache_dir()
+    assert returned == str(cache_dir)
+    assert cache_dir.is_dir()
+
+    cache_dir.rmdir()
+    returned = cache_module.ensure_cache_dir()
+    assert returned == str(cache_dir)
+    assert cache_dir.is_dir()
+
+
+def test_cache_health_reports_ready_state_and_path(tmp_path, monkeypatch):
+    cache_dir = tmp_path / "cache"
+    monkeypatch.setattr(cache_module, "CACHE_DIR", str(cache_dir))
+
+    health = cache_module.cache_health()
+
+    assert health["ok"] is True
+    assert health["path"] == str(cache_dir)
+    assert cache_dir.is_dir()
+    assert not any(path.name.endswith(".tmp") for path in cache_dir.iterdir())
+
+
+def test_cache_health_reports_failure_without_raising(tmp_path, monkeypatch):
+    cache_dir = tmp_path / "cache"
+    monkeypatch.setattr(cache_module, "CACHE_DIR", str(cache_dir))
+
+    def fail_probe(*args, **kwargs):
+        raise OSError("read-only cache at /private/secret/path")
+
+    monkeypatch.setattr(cache_module.tempfile, "mkstemp", fail_probe)
+
+    health = cache_module.cache_health()
+
+    assert health["ok"] is False
+    assert health["path"] == str(cache_dir)
+    assert "error" not in health
+    assert "secret" not in str(health)
+
+
+def test_concurrent_cache_writers_use_unique_temp_files(tmp_path, monkeypatch):
+    cache_dir = tmp_path / "cache"
+    monkeypatch.setattr(cache_module, "CACHE_DIR", str(cache_dir))
+    monkeypatch.setattr(cache_module, "LAST_PRUNE", 0.0)
+    barrier = threading.Barrier(2)
+    sources = []
+    source_lock = threading.Lock()
+    real_replace = cache_module.os.replace
+
+    def replacing(source, target):
+        with source_lock:
+            sources.append(source)
+        barrier.wait(timeout=5)
+        return real_replace(source, target)
+
+    monkeypatch.setattr(cache_module.os, "replace", replacing)
+
+    def write(value):
+        cache_module.cache_put("same", value)
+
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        results = list(executor.map(write, [{"value": 1}, {"value": 2}]))
+
+    assert results == [None, None]
+    assert len(sources) == 2
+    assert len(set(sources)) == 2
+
+
+def test_cache_put_creates_final_file_with_mode_0644(tmp_path, monkeypatch):
+    cache_dir = tmp_path / "cache"
+    monkeypatch.setattr(cache_module, "CACHE_DIR", str(cache_dir))
+    previous_umask = os.umask(0o077)
+    try:
+        cache_module.cache_put("mode", {"ok": True})
+    finally:
+        os.umask(previous_umask)
+
+    mode = pathlib.Path(cache_module.cache_path("mode"))
+    assert (mode.stat().st_mode & 0o777) == 0o644
+
+
+def test_cache_put_cleans_temp_file_when_json_write_fails(tmp_path, monkeypatch):
+    cache_dir = tmp_path / "cache"
+    monkeypatch.setattr(cache_module, "CACHE_DIR", str(cache_dir))
+
+    def fail_dump(*args, **kwargs):
+        raise RuntimeError("json write failed")
+
+    monkeypatch.setattr(cache_module.json, "dump", fail_dump)
+
+    with pytest.raises(RuntimeError, match="json write failed"):
+        cache_module.cache_put("failure", {"ok": True})
+
+    assert not any(path.name.endswith(".tmp") for path in cache_dir.iterdir())
+
+
+def test_cache_put_retries_when_directory_is_removed_before_replace(tmp_path, monkeypatch):
+    cache_dir = tmp_path / "cache"
+    monkeypatch.setattr(cache_module, "CACHE_DIR", str(cache_dir))
+    real_replace = cache_module.os.replace
+    calls = 0
+
+    def replacing(source, target):
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            shutil.rmtree(cache_dir)
+        return real_replace(source, target)
+
+    monkeypatch.setattr(cache_module.os, "replace", replacing)
+
+    cache_module.cache_put("race", {"ok": True})
+
+    assert calls == 2
+    assert cache_module.cache_get("race", 60) == {"ok": True}
+
+
+def test_prune_cache_removes_old_cache_temp_but_keeps_fresh_and_unrelated(tmp_path, monkeypatch):
+    cache_dir = tmp_path / "cache"
+    cache_dir.mkdir()
+    old_temp = cache_dir / ".series-radar-cache-aaaaaaaa.tmp"
+    fresh_temp = cache_dir / ".series-radar-cache-bbbbbbbb.tmp"
+    unrelated = cache_dir / "unrelated.tmp"
+    for path in (old_temp, fresh_temp, unrelated):
+        path.write_text("{}", encoding="utf-8")
+    old_time = 1_000_000
+    os.utime(old_temp, (old_time, old_time))
+    os.utime(unrelated, (old_time, old_time))
+    monkeypatch.setattr(cache_module, "CACHE_DIR", str(cache_dir))
+    monkeypatch.setattr(cache_module, "CACHE_MAX_AGE", 3600)
+    monkeypatch.setattr(cache_module, "CACHE_TEMP_MAX_AGE", 3600)
+    monkeypatch.setattr(cache_module, "LAST_PRUNE", 0.0)
+
+    cache_module.prune_cache(force=True)
+
+    assert not old_temp.exists()
+    assert fresh_temp.exists()
+    assert unrelated.exists()
 
 
 def test_norm_person_dedupes_and_sorts_credits():
