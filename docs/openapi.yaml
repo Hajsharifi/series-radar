@@ -160,6 +160,182 @@ paths:
       responses:
         "200":
           description: Metrics snapshot
+  /api/showcase:
+    get:
+      summary: Home showcase titles
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+  /api/movies/now-playing:
+    get:
+      summary: Movies currently in theatres
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+  /api/movies/upcoming:
+    get:
+      summary: Upcoming movie releases
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+  /api/movies/online:
+    get:
+      summary: Movies available online
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+  /api/movies/search:
+    get:
+      summary: Search movies
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+  /api/person/{id}:
+    get:
+      summary: Person detail and credits
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+  /api/movie/{id}:
+    get:
+      summary: Movie detail
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+  /api/movie/{id}/similar:
+    get:
+      summary: Similar movies
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+  /api/boxoffice:
+    get:
+      summary: Box office charts
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+  /api/tv/popular:
+    get:
+      summary: Popular series
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+  /api/tv/top_rated:
+    get:
+      summary: Top rated series
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+  /api/tv/{id}/similar:
+    get:
+      summary: Similar series
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+  /api/tv/{id}/episodes:
+    get:
+      summary: Series episodes
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+  /api/tv/verify:
+    get:
+      summary: Verify a series date batch
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+  /api/tv/on_the_air:
+    get:
+      summary: Series on the air
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+  /api/tv/airing_today:
+    get:
+      summary: Series airing today
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
 components:
   schemas:
     DownloadMatchItem:
