@@ -12,6 +12,11 @@
  * fails the build on any undeclared token.
  */
 
+/** Shades every default palette colour defines (their 50–950 ramp). */
+const SHADES: readonly string[] = [
+  "50", "100", "200", "300", "400", "500", "600", "700", "800", "900", "950",
+];
+
 /** Colour utilities whose value comes from the `--color-*` namespace. */
 const COLOR_PREFIXES = [
   "text",
@@ -33,15 +38,17 @@ const COLOR_PREFIXES = [
 const COLOR_PREFIX_PATTERN = COLOR_PREFIXES.join("|");
 
 /**
- * Tailwind's built-in palette. Classes using these names resolve to Tailwind's
- * own defaults and are not our responsibility.
+ * Tailwind's built-in palette, mapped to the shades it actually defines. A
+ * class using one of these namespaces only resolves when its shade is listed
+ * here, so an undefined shade fails like any other unknown token.
  */
-export const TAILWIND_DEFAULT_COLORS: ReadonlySet<string> = new Set([
-  "amber", "black", "blue", "cyan", "current", "emerald", "fuchsia", "gray",
-  "green", "indigo", "inherit", "lime", "neutral", "orange", "pink", "purple",
-  "red", "rose", "sky", "slate", "stone", "teal", "transparent", "violet",
-  "white", "yellow", "zinc",
-]);
+export const TAILWIND_DEFAULT_PALETTE: Readonly<Record<string, readonly string[]>> = {
+  amber: SHADES, black: [], blue: SHADES, cyan: SHADES, current: [], emerald: SHADES,
+  fuchsia: SHADES, gray: SHADES, green: SHADES, indigo: SHADES, inherit: [], lime: SHADES,
+  neutral: SHADES, orange: SHADES, pink: SHADES, purple: SHADES, red: SHADES, rose: SHADES,
+  sky: SHADES, slate: SHADES, stone: SHADES, teal: SHADES, transparent: [], violet: SHADES,
+  white: [], yellow: SHADES, zinc: SHADES,
+};
 
 /** Tokens of the colour prefixes that are not colours at all. */
 const NON_COLOR_TOKENS: ReadonlySet<string> = new Set([
@@ -110,8 +117,9 @@ export function findUndeclaredColorTokens(
     const namespace = token.split("-")[0];
     // Not a colour at all (size, alignment, gradient utility, …).
     if (NON_COLOR_TOKENS.has(token)) continue;
-    // Tailwind's own palette, or a keyword such as `white` / `transparent`.
-    if (TAILWIND_DEFAULT_COLORS.has(namespace)) continue;
+    // Tailwind's own palette resolves only for the shades it declares.
+    const palette = TAILWIND_DEFAULT_PALETTE[namespace];
+    if (palette && (palette.includes(token.slice(namespace.length + 1)) || token === namespace)) continue;
     if (declared.has(token)) continue;
     const key = `${file}:${className}`;
     if (seen.has(key)) continue;

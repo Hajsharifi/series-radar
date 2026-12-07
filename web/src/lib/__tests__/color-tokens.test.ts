@@ -55,6 +55,15 @@ describe("tailwind colour tokens", () => {
       "ink-250",
     ]);
     expect(findUndeclaredColorTokens("x.tsx", `className="${present}"`, declared)).toEqual([]);
+    // Tailwind's own palette resolves, but only with a shade Tailwind defines.
+    const badShade = [["text", "sky-250"], ["bg", "white-100"]].map((parts) => parts.join("-"));
+    expect(findUndeclaredColorTokens("x.tsx", `className="${badShade[0]}"`, declared).map((f) => f.token)).toEqual([
+      "sky-250",
+    ]);
+    expect(findUndeclaredColorTokens("x.tsx", `className="${badShade[1]}"`, declared).map((f) => f.token)).toEqual([
+      "white-100",
+    ]);
+    expect(findUndeclaredColorTokens("x.tsx", 'className="text-white"', declared)).toEqual([]);
     // A Tailwind default is not our responsibility.
     expect(findUndeclaredColorTokens("x.tsx", 'className="text-white bg-sky-400/25"', declared)).toEqual([]);
     // A side segment on a border utility is not the colour token.
