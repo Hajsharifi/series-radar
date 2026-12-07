@@ -13,6 +13,7 @@ import {
 import { useFavoriteEpisodes } from "../hooks/useFavoriteEpisodes";
 
 import { useLiveTVSections } from "../hooks/useLiveTV";
+import { useMovieFavorites } from "../hooks/useMovies";
 import { usePullToRefresh } from "../hooks/usePullToRefresh";
 import { CATEGORY_LABEL, genreLabel } from "../lib/labels";
 
@@ -199,6 +200,7 @@ export function RadarPage() {
   // Live TV hooks
   const liveTV = useLiveTVSections();
   const favoriteEpisodes = useFavoriteEpisodes();
+  const movieFavorites = useMovieFavorites();
   const [radarMovies, setRadarMovies] = useState<Movie[]>([]);
   const [showcase, setShowcase] = useState<ShowcaseItem[]>([]);
   useEffect(() => {
@@ -496,8 +498,8 @@ export function RadarPage() {
                 key={movie.id}
                 movie={movie}
                 tab="quality"
-                favorite={false}
-                onToggleFavorite={() => {}}
+                favorite={movieFavorites.ids.has(movie.id)}
+                onToggleFavorite={(item) => movieFavorites.toggle(item.id)}
               />
             ))}
           </div>
