@@ -4,6 +4,7 @@ import {
   CalendarDays,
   Ellipsis,
   Film,
+  ListChecks,
   Radar,
   RefreshCw,
   Search,
@@ -30,6 +31,7 @@ const NAV: Array<{ to: string; label: string; icon: LucideIcon }> = [
   { to: "/movies", label: "فیلم‌ها", icon: Film },
   { to: "/boxoffice", label: "گیشه", icon: Ticket },
   { to: "/favorites", label: "ستاره‌ها", icon: Star },
+  { to: "/my-radar", label: "رادار من", icon: ListChecks },
 ];
 
 export function Layout() {
