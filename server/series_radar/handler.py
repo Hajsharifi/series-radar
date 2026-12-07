@@ -31,6 +31,7 @@ from .catalog import (
     upcoming,
 )
 from .config import PORT, TMDB, TMDB_HEADERS, TMDB_TOKEN
+from .config import ALLOWED_ORIGINS, METRICS_TOKEN
 from .downloads import MAX_KEYS, match_downloads
 from .http import localized_collection, tmdb_get
 from .metrics import inc_error, inc_request, observe_latency, snapshot
@@ -52,12 +53,30 @@ from .tmdb import (
 class Handler(BaseHTTPRequestHandler):
     server_version = "SeriesRadarAPI/1.0"
 
+    def _send_cors_headers(self):
+        origin = self.headers.get("Origin")
+        if origin and origin in ALLOWED_ORIGINS:
+            self.send_header("Access-Control-Allow-Origin", origin)
+            self.send_header("Vary", "Origin")
+        self.send_header("Access-Control-Allow-Headers", "Content-Type, X-Metrics-Token")
+
+    def _metrics_allowed(self):
+        supplied = self.headers.get("X-Metrics-Token", "")
+        if not supplied:
+            auth = self.headers.get("Authorization", "")
+            if auth.startswith("Bearer "):
+                supplied = auth[7:]
+        if METRICS_TOKEN:
+            return supplied == METRICS_TOKEN
+        # No token configured: allow direct local calls only. nginx always
+        # sets X-Forwarded-For, so a proxied public request is refused.
+        return not self.headers.get("X-Forwarded-For")
+
     def send_json(self, payload, status=200):
         body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
         self.send_response(status)
         self.send_header("Content-Type", "application/json; charset=utf-8")
-        self.send_header("Access-Control-Allow-Origin", "*")
-        self.send_header("Access-Control-Allow-Headers", "Content-Type")
+        self._send_cors_headers()
         self.send_header("Cache-Control", "no-store")
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
@@ -65,8 +84,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_OPTIONS(self):
         self.send_response(204)
-        self.send_header("Access-Control-Allow-Origin", "*")
-        self.send_header("Access-Control-Allow-Headers", "Content-Type")
+        self._send_cors_headers()
         self.send_header("Access-Control-Allow-Methods", "GET, OPTIONS")
         self.end_headers()
 
@@ -106,6 +124,8 @@ class Handler(BaseHTTPRequestHandler):
                 keys = [item.strip() for item in (query.get("keys") or [""])[0].split(",") if item.strip()]
                 return self.send_json({"items": match_downloads(keys[:MAX_KEYS], force)})
             if path == "/api/metrics":
+                if not self._metrics_allowed():
+                    return self.send_json({"error": "unauthorized"}, 401)
                 files, size = cache_stats()
                 return self.send_json(snapshot(files, size))
             if path == "/api/movies/now-playing":

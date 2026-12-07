@@ -265,6 +265,31 @@ def test_metrics(api):
     assert "requests" in data or "total" in data or isinstance(data, dict)
 
 
+def _get_with_headers(base, path, headers):
+    request = urllib.request.Request(base + path, headers=headers)
+    with urllib.request.urlopen(request, timeout=10) as resp:
+        return resp.status, dict(resp.headers)
+
+
+def test_cors_allows_known_origins_only(api):
+    status, headers = _get_with_headers(api, "/api/health", {"Origin": "https://radar.hajsharifi.online"})
+    assert status == 200
+    assert headers.get("Access-Control-Allow-Origin") == "https://radar.hajsharifi.online"
+
+    status, headers = _get_with_headers(api, "/api/health", {"Origin": "https://evil.example"})
+    assert status == 200
+    assert "Access-Control-Allow-Origin" not in headers
+
+
+def test_metrics_refuses_a_proxied_request_without_a_token(api):
+    try:
+        _get_with_headers(api, "/api/metrics", {"X-Forwarded-For": "203.0.113.7"})
+    except urllib.error.HTTPError as exc:
+        assert exc.code == 401
+    else:  # pragma: no cover - the assertion above is the contract
+        raise AssertionError("metrics must not be anonymously readable through the proxy")
+
+
 def test_downloads_match(api):
     status, data = _get(api, "/api/downloads/match?keys=movie:1")
     assert status == 200
