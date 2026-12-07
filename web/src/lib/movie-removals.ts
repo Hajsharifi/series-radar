@@ -1,4 +1,5 @@
 import type { MovieStage } from "./movies";
+import { STORAGE_KEYS } from "./storage-keys";
 
 export interface MovieRemoval {
   movieId: number;
@@ -8,8 +9,8 @@ export interface MovieRemoval {
   posterPath?: string | null;
 }
 
-const STORAGE_KEY = "sr:movie-removals:v1";
-const DISMISS_KEY = "sr:movie-removals-dismissed:v1";
+const STORAGE_KEY = STORAGE_KEYS.movieRemovals;
+const DISMISS_KEY = STORAGE_KEYS.movieRemovalsDismissed;
 const EVENT = "sr-movie-removals-changed";
 const KEEP_DAYS = 90;
 

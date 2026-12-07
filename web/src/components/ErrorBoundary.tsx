@@ -1,6 +1,7 @@
 import { Component, type ErrorInfo, type ReactNode } from "react";
+import { STORAGE_KEYS } from "../lib/storage-keys";
 
-const ERROR_LOG_KEY = "sr:error-log:v1";
+const ERROR_LOG_KEY = STORAGE_KEYS.errorLog;
 
 function logError(error: Error, info: ErrorInfo) {
   try {

@@ -1,0 +1,12 @@
+[
+  {
+    "relation": ["delegate_permission/common.handle_all_urls"],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "com.serieradar.app",
+      "sha256_cert_fingerprints": [
+        "83:5B:06:67:CD:4C:FF:F1:3B:40:C9:4D:F4:12:47:B6:AD:54:16:D5:6E:02:26:D3:D9:96:44:B3:86:18:F3:52"
+      ]
+    }
+  }
+]

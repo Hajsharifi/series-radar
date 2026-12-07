@@ -7,5 +7,10 @@ export default defineConfig({
     baseURL: "http://localhost:4199",
     headless: true,
   },
-  // webServer disabled: use already-running preview on 4199
+  webServer: {
+    command: "npm run preview -- --port 4199 --strictPort",
+    url: "http://localhost:4199",
+    reuseExistingServer: true,
+    timeout: 120_000,
+  },
 });

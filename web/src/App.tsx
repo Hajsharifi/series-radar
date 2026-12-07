@@ -18,6 +18,7 @@ const RadarPage = lazy(() => import("./pages/RadarPage"));
 const MoviesPage = lazy(() => import("./pages/MoviesPage"));
 const BoxOfficePage = lazy(() => import("./pages/BoxOfficePage"));
 const FavoritesPage = lazy(() => import("./pages/FavoritesPage"));
+const MyRadarPage = lazy(() => import("./pages/MyRadarPage"));
 const MovieDetailsPage = lazy(() => import("./pages/MovieDetailsPage"));
 const SettingsPage = lazy(() => import("./pages/SettingsPage"));
 const SearchPage = lazy(() => import("./pages/SearchPage"));
@@ -47,6 +48,7 @@ export default function App() {
                 <Route path="/movies" element={<MoviesPage />} />
                 <Route path="/boxoffice" element={<BoxOfficePage />} />
                 <Route path="/favorites" element={<FavoritesPage />} />
+                <Route path="/my-radar" element={<MyRadarPage />} />
                 <Route path="/show/:id" element={<RedirectToTv />} />
                 <Route path="/series/:id" element={<RedirectToTv />} />
                 <Route path="/tv/:id" element={<TmdbSeriesPage />} />

@@ -7,10 +7,14 @@
  */
 import type { Show } from "../types";
 import { fetchTVSchedule } from "./tmdb-tv";
+import { STORAGE_KEYS } from "./storage-keys";
+import seedShows from "./tv-seed.json";
 
-const CACHE_KEY = "sr:schedule:v3";
+const CACHE_KEY = STORAGE_KEYS.schedule;
 const FULL_TTL_MS = 6 * 60 * 60 * 1000;
-const MINUTE_KEY = "sr:minute:v2";
+/** Exported so the Settings copy can quote the real cadence. */
+export const SCHEDULE_FULL_REFRESH_HOURS = FULL_TTL_MS / 3_600_000;
+const MINUTE_KEY = STORAGE_KEYS.minute;
 
 export interface ScheduleSnapshot {
   items: Show[];
@@ -21,9 +25,9 @@ export interface ScheduleSnapshot {
 export type CategoryFilter = "all" | ShowCategoryAlias;
 type ShowCategoryAlias = Show["category"];
 
-/** No bundled seed: seed ids belonged to the old source and would be wrong. */
+/** A small bundled slate so a first-ever offline launch is not an empty screen. */
 export function seedSnapshot(): ScheduleSnapshot {
-  return { items: [], updatedAt: null, source: "seed" };
+  return { items: seedShows as Show[], updatedAt: null, source: "seed" };
 }
 
 let writeCacheTimer: number | null = null;

@@ -1,6 +1,20 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { STORAGE_KEYS } from "./storage-keys";
 
-const KEY = "sr:search-history:v1";
+export const SEARCH_HISTORY_EVENT = "sr-search-history-changed";
+const EVENT = SEARCH_HISTORY_EVENT;
+
+export function notifySearchHistoryChanged(): void {
+  if (typeof window !== "undefined") window.dispatchEvent(new Event(EVENT));
+}
+
+export function subscribeSearchHistory(listener: () => void): () => void {
+  if (typeof window === "undefined") return () => {};
+  window.addEventListener(EVENT, listener);
+  return () => window.removeEventListener(EVENT, listener);
+}
+
+const KEY = STORAGE_KEYS.searchHistory;
 const MAX = 8;
 
 export function getSearchHistory(): string[] {
@@ -35,11 +49,15 @@ export function clearSearchHistory(): string[] {
   } catch {
     /* ignore */
   }
+  notifySearchHistoryChanged();
   return [];
 }
 
 export function useSearchHistory(): [string[], (text: string) => void, () => void] {
   const [history, setHistory] = useState<string[]>(getSearchHistory);
+  // A personal-data reset empties the key behind this hook; re-read so the
+  // stale list is not written back on the next remembered search.
+  useEffect(() => subscribeSearchHistory(() => setHistory(getSearchHistory())), []);
   return [
     history,
     (text: string) => setHistory(rememberSearch(text)),

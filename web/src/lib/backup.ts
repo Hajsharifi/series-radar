@@ -2,6 +2,8 @@ import { getFavorites, replaceFavorites } from "./favorites";
 import { isNativeApp, saveBackupFile } from "./native";
 import { getMovieFavorites, replaceMovieFavorites } from "./movie-favorites";
 import { getTrackedMovies } from "./movie-track";
+import { STORAGE_KEYS } from "./storage-keys";
+import { notifyEpisodeTrackingChanged } from "./episode-tracking";
 
 export interface BackupData {
   version: number;
@@ -13,7 +15,7 @@ export interface BackupData {
   episodeTracking?: Record<string, number[]>;
 }
 
-const EPISODE_KEY = "sr:episode-tracking:v2";
+const EPISODE_KEY = STORAGE_KEYS.episodeTracking;
 
 export function exportBackup(): BackupData {
   return {
@@ -64,12 +66,12 @@ export function importBackup(jsonText: string): { ok: boolean; error?: string } 
       return { ok: false, error: "فرمت فایل معتبر نیست" };
     }
     replaceFavorites(data.favorites);
-    localStorage.removeItem("sr:favorites:v1");
+    localStorage.removeItem(STORAGE_KEYS.favoritesLegacy);
     replaceMovieFavorites(data.movieFavorites);
-    localStorage.setItem("sr:movie-track:v1", JSON.stringify(data.trackedMovies));
+    localStorage.setItem(STORAGE_KEYS.movieTrack, JSON.stringify(data.trackedMovies));
     if (data.episodeTracking) {
       localStorage.setItem(EPISODE_KEY, JSON.stringify(data.episodeTracking));
-      window.dispatchEvent(new Event("sr-episode-tracking-changed"));
+      notifyEpisodeTrackingChanged();
     }
     window.dispatchEvent(new Event("sr-favorites-changed"));
     window.dispatchEvent(new Event("sr-movie-track-changed"));

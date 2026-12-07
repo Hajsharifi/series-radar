@@ -1,69 +1,40 @@
 import { useCallback, useEffect, useState } from "react";
+import {
+  EMPTY_EPISODE_TRACKING,
+  loadEpisodeTracking,
+  notifyEpisodeTrackingChanged,
+  saveEpisodeTracking,
+  subscribeEpisodeTracking,
+  type EpisodeTrackingState,
+} from "../lib/episode-tracking";
+import { STORAGE_KEYS } from "../lib/storage-keys";
 
-const STORAGE_KEY = "sr:episode-tracking:v2";
-const LEGACY_KEY = "sr:episode-tracking:v1";
-
-/** TVMaze and TMDB show ids can collide, so watched episodes are namespaced. */
+/** Source namespaces for watched episodes: TMDB ids only. */
 export type TrackSource = "tmdb";
 
-export interface EpisodeTrackingState {
-  [showKey: string]: number[]; // episode ids
-}
+export type { EpisodeTrackingState };
 
 function keyOf(source: TrackSource, showId: number): string {
   return `${source}:${showId}`;
 }
 
-function load(): EpisodeTrackingState {
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (raw) {
-      const parsed = JSON.parse(raw);
-      if (parsed && typeof parsed === "object") {
-        const state = parsed as EpisodeTrackingState;
-        // Migrate any legacy tvmaze: keys to tmdb: keys (one-time, in memory).
-        const migrated: EpisodeTrackingState = { ...state };
-        let changed = false;
-        for (const [key, eps] of Object.entries(state)) {
-          if (key.startsWith("tvmaze:")) {
-            const tmdbKey = "tmdb:" + key.slice("tvmaze:".length);
-            if (!migrated[tmdbKey]) migrated[tmdbKey] = eps;
-            delete migrated[key];
-            changed = true;
-          }
-        }
-        if (changed) {
-          try { localStorage.setItem(STORAGE_KEY, JSON.stringify(migrated)); } catch { /* ignore */ }
-        }
-        return migrated;
-      }
-    }
-    // One-time migration from the old, non-namespaced store.
-    const legacy = localStorage.getItem(LEGACY_KEY);
-    if (legacy) {
-      const parsed = JSON.parse(legacy) as Record<string, number[]>;
-      const migrated: EpisodeTrackingState = {};
-      for (const [showId, episodes] of Object.entries(parsed || {})) {
-        if (Array.isArray(episodes)) migrated[keyOf("tmdb", Number(showId))] = episodes;
-      }
-      return migrated;
-    }
-  } catch {
-    /* ignore malformed data */
-  }
-  return {};
-}
-
 export function useEpisodeTracking() {
-  const [state, setState] = useState<EpisodeTrackingState>(load);
+  const [state, setState] = useState<EpisodeTrackingState>(() => loadEpisodeTracking(localStorage));
 
   useEffect(() => {
-    try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
-    } catch {
-      /* storage may be full */
-    }
+    saveEpisodeTracking(localStorage, state);
   }, [state]);
+
+  // A personal-data reset (or another screen) can change the store behind this
+  // hook's back. Re-reading keeps the in-memory map from overwriting the
+  // cleared progress on the next toggle.
+  useEffect(
+    () =>
+      subscribeEpisodeTracking(() => {
+        setState(loadEpisodeTracking(localStorage));
+      }),
+    [],
+  );
 
   const getWatched = useCallback(
     (source: TrackSource, showId: number): number[] => state[keyOf(source, showId)] || [],
@@ -99,5 +70,17 @@ export function useEpisodeTracking() {
     });
   }, []);
 
-  return { state, getWatched, isWatched, toggleWatched, setWatched, clearShow };
+  /** Wipes watched progress on this device and tells every open screen. */
+  const clearAll = useCallback(() => {
+    try {
+      localStorage.removeItem(STORAGE_KEYS.episodeTracking);
+      localStorage.removeItem(STORAGE_KEYS.episodeTrackingLegacy);
+    } catch {
+      /* ignore */
+    }
+    setState(EMPTY_EPISODE_TRACKING);
+    notifyEpisodeTrackingChanged();
+  }, []);
+
+  return { state, getWatched, isWatched, toggleWatched, setWatched, clearShow, clearAll };
 }

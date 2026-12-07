@@ -101,6 +101,25 @@ public class MainActivity extends Activity {
 
         webView.addJavascriptInterface(new ReminderBridge(), "AndroidReminders");
 
+        webView.setDownloadListener((url, userAgent, contentDisposition, mimetype, contentLength) -> {
+            if (url.startsWith("data:")) {
+                try {
+                    int comma = url.indexOf(',');
+                    String meta = url.substring(5, comma);
+                    String payload = url.substring(comma + 1);
+                    byte[] bytes = meta.contains("base64")
+                            ? android.util.Base64.decode(payload, android.util.Base64.DEFAULT)
+                            : payload.getBytes(java.nio.charset.StandardCharsets.UTF_8);
+                    String name = contentDisposition == null ? "series-radar-backup.json"
+                            : contentDisposition.replaceAll(".*filename=\"?([^\"\\;]+).*", "$1");
+                    saveBytes(name, bytes, mimetype == null ? "application/octet-stream" : mimetype);
+                } catch (Exception ignored) {
+                }
+                return;
+            }
+            openExternalLink(url);
+        });
+
         webView.setWebViewClient(new WebViewClient() {
             @Override
             public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
@@ -208,21 +227,57 @@ public class MainActivity extends Activity {
         }
     }
 
-    /** Notification payloads carry an in-app hash route; older ones only a show id. */
+    /** Notification payloads carry an in-app hash route; App Links carry a URL. */
     private String routeFrom(Intent intent) {
         if (intent == null) return null;
         String route = intent.getStringExtra("route");
-        if (route != null && !route.isEmpty()) return route;
+        if (route != null && !route.isEmpty()) return sanitizeRoute(route);
+        Uri data = intent.getData();
+        if (data != null) {
+            String mapped = routeFromUri(data);
+            if (mapped != null) return mapped;
+        }
         int showId = intent.getIntExtra("showId", 0);
         return showId > 0 ? "/show/" + showId : null;
+    }
+
+    /** Maps a verified App Link to an internal hash route, allowlist only. */
+    private String routeFromUri(Uri uri) {
+        if (!"https".equals(uri.getScheme())) return null;
+        if (!"radar.hajsharifi.online".equals(uri.getHost())) return null;
+        String path = uri.getPath() == null ? "/" : uri.getPath();
+        if (path.equals("/calendar")) return "/calendar";
+        if (path.equals("/search")) {
+            String q = uri.getQueryParameter("q");
+            return q == null || q.isEmpty() ? "/search" : "/search?q=" + Uri.encode(q);
+        }
+        String[] parts = path.split("/");
+        // ["", "tv", "<id>"] or ["", "movie", "<id>"]
+        if (parts.length == 3 && ("tv".equals(parts[1]) || "movie".equals(parts[1]))) {
+            String id = parts[2];
+            if (!id.matches("[0-9]{1,12}")) return null;
+            return "/" + parts[1] + "/" + id;
+        }
+        return null;
+    }
+
+    /** A route is a hash path, never JavaScript. */
+    private String sanitizeRoute(String route) {
+        if (route == null || route.length() > 2000) return null;
+        if (!route.startsWith("/")) return null;
+        for (String allowed : new String[]{"/tv/", "/movie/", "/show/", "/calendar", "/search", "/favorites", "/settings"}) {
+            if (route.equals(allowed) || route.startsWith(allowed)) return route;
+        }
+        return null;
     }
 
     private void openPendingRoute() {
         if (!pageLoaded || pendingRoute == null || pendingRoute.isEmpty() || webView == null) return;
         String route = pendingRoute;
         pendingRoute = null;
-        String safe = route.replace("\\", "").replace("'", "");
-        webView.evaluateJavascript("window.location.hash = '#" + safe + "';", null);
+        String safe = sanitizeRoute(route);
+        if (safe == null) return;
+        webView.evaluateJavascript("window.location.hash = '#" + JSONObject.quote(safe) + "';", null);
     }
 
     private void requestNotificationPermissionInternal() {
@@ -365,7 +420,11 @@ public class MainActivity extends Activity {
                     }
                 }
             };
-            registerReceiver(downloadReceiver, new IntentFilter(DownloadManager.ACTION_DOWNLOAD_COMPLETE));
+            if (Build.VERSION.SDK_INT >= 33) {
+                registerReceiver(downloadReceiver, new IntentFilter(DownloadManager.ACTION_DOWNLOAD_COMPLETE), Context.RECEIVER_NOT_EXPORTED);
+            } else {
+                registerReceiver(downloadReceiver, new IntentFilter(DownloadManager.ACTION_DOWNLOAD_COMPLETE));
+            }
         } catch (Exception ignored) {
             openExternalLink(url);
         }
@@ -496,6 +555,7 @@ public class MainActivity extends Activity {
             return saveCalendar(filename, content);
         }
 
+        @JavascriptInterface
         public boolean saveBackupFile(String filename, String content) {
             return saveFile(filename, content, "application/json", "فایل پشتیبان در Downloads ذخیره شد");
         }
@@ -508,8 +568,15 @@ public class MainActivity extends Activity {
 
     /** Generic file saver used by calendar, backup export, etc. */
     private boolean saveFile(String filename, String content, String mime, String toastMessage) {
+        return saveBytes(filename, content.getBytes(StandardCharsets.UTF_8), mime, toastMessage);
+    }
+
+    private boolean saveBytes(String filename, byte[] bytes, String mime) {
+        return saveBytes(filename, bytes, mime, "فایل ذخیره شد");
+    }
+
+    private boolean saveBytes(String filename, byte[] bytes, String mime, String toastMessage) {
         try {
-            byte[] bytes = content.getBytes(StandardCharsets.UTF_8);
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 ContentValues values = new ContentValues();
                 values.put(MediaStore.Downloads.DISPLAY_NAME, filename);

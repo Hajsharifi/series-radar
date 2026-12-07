@@ -6,15 +6,6 @@ on:
       - 'v*'
   workflow_dispatch:
     inputs:
-      bump_type:
-        description: 'Version bump type'
-        required: true
-        default: 'patch'
-        type: choice
-        options:
-          - patch
-          - minor
-          - major
 
 permissions:
   contents: write
@@ -87,7 +78,7 @@ jobs:
         run: npm run build
 
       # Decode the private release keystore from a secret when available.
-      # When absent, the build falls back to the legacy debug keystore (bridge release).
+      # When absent, the job fails: a debug-key release would be forgeable.
       - name: Decode release keystore
         working-directory: ./android-native/app
         run: |
@@ -95,7 +86,8 @@ jobs:
             echo "${{ secrets.SERIES_RADAR_KEYSTORE_BASE64 }}" | base64 -d > release.keystore
             echo "release.keystore written"
           else
-            echo "No release keystore secret present - using legacy debug keystore (bridge release)."
+            echo "::error::SERIES_RADAR_KEYSTORE_BASE64 is required; refusing to sign a release with the public debug key"
+            exit 1
           fi
 
       # Web assets are synced automatically by the syncWebAssets Gradle task
@@ -127,7 +119,8 @@ jobs:
           echo "Signature SHA-256: $CERT"
           EXPECTED="${{ secrets.SERIES_RADAR_CERT_SHA256 }}"
           if [ -z "$EXPECTED" ]; then
-            EXPECTED=1e4c4723acaba68e8e6f83e51c64f68470937e025c362beab68a3b642a868553
+            echo "::error::SERIES_RADAR_CERT_SHA256 is required"
+            exit 1
           fi
           EXPECTED=$(echo "$EXPECTED" | tr -d ':' | tr 'A-F' 'a-f')
           if [ "${CERT,,}" != "$EXPECTED" ]; then
@@ -150,6 +143,11 @@ jobs:
             # workflow_dispatch: read version from package.json
             VER=$(grep -o '"version": *"[^"]*"' web/package.json | head -1 | cut -d'"' -f4)
             TAG="v$VER"
+          fi
+          PY_VERSION=$(python3 -c 'import json;print(json.load(open("version.json"))["version"])')
+          GRADLE_VERSION=$(grep -o 'versionName = "[^"]*"' android-native/app/build.gradle.kts | cut -d'"' -f2)
+          if [ "${TAG#v}" != "$PY_VERSION" ] || [ "${TAG#v}" != "$GRADLE_VERSION" ]; then
+            echo "::error::version mismatch: tag=${TAG#v} version.json=$PY_VERSION gradle=$GRADLE_VERSION"; exit 1
           fi
           echo "version=${TAG#v}" >> $GITHUB_OUTPUT
           echo "tag=$TAG" >> $GITHUB_OUTPUT
@@ -188,6 +186,9 @@ jobs:
         run: |
           SHA=$(sha256sum android-native/app/build/outputs/apk/release/series-radar.apk | awk '{print $1}')
           echo "sha=$SHA" >> $GITHUB_OUTPUT
+          (cd android-native/app/build/outputs/apk/release && sha256sum series-radar-${VERSION}.apk > series-radar-${VERSION}.apk.sha256)
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
 
       - name: Create Release
         uses: softprops/action-gh-release@v2
@@ -207,9 +208,10 @@ jobs:
             **Install:** Enable "Install unknown apps" for your browser, then open the APK.
 
             **HTTPS:** `https://radar.hajsharifi.online:8443/apk/series-radar.apk` (always latest)
-            **Legacy HTTP:** `http://31.56.229.237:8080/series-radar.apk`
           files: |
             android-native/app/build/outputs/apk/release/series-radar.apk
+            android-native/app/build/outputs/apk/release/series-radar-${{ steps.version.outputs.version }}.apk
+            android-native/app/build/outputs/apk/release/series-radar-${{ steps.version.outputs.version }}.apk.sha256
           draft: false
           prerelease: false
           generate_release_notes: false

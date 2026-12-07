@@ -4,8 +4,9 @@ import { useScheduleContext } from "../hooks/ScheduleContext";
 import { useFavorites } from "../hooks/useFavorites";
 import { useMovieFavorites } from "../hooks/useMovies";
 import { usePullToRefresh } from "../hooks/usePullToRefresh";
-import { leadHoursLabel, relativeSyncLabel, toPersianDigits } from "../lib/date";
+import { leadHoursLabel, relativeSyncLabel, reminderWindowNote, toPersianDigits } from "../lib/date";
 import { LEAD_OPTIONS, getSettings, setDefaultLeadHours, setQuietHours } from "../lib/settings";
+import { SCHEDULE_FULL_REFRESH_HOURS } from "../lib/tvmaze";
 import {
   checkDownloadLinksNow,
   checkMovieWatchlistNow,
@@ -20,6 +21,13 @@ import {
 import { setAmoled, useAmoled } from "../lib/theme";
 import { BackButton } from "../components/BackButton";
 import { downloadBackup, importBackup, readBackupFile } from "../lib/backup";
+import {
+  clearDataCaches,
+  clearPersonalStores,
+  notifyPersonalStoresCleared,
+  personalStoresConfirmText,
+} from "../lib/data-reset";
+import { STORAGE_KEYS } from "../lib/storage-keys";
 
 declare const __APP_VERSION__: string;
 
@@ -60,11 +68,7 @@ export function SettingsPage() {
 
   function clearScheduleCache() {
     try {
-      localStorage.removeItem("sr:schedule:v1");
-      localStorage.removeItem("sr:minute:v2");
-      for (const key of Object.keys(localStorage)) {
-        if (key.startsWith("sr:movies:v1:") || key === "sr:boxoffice:v1") localStorage.removeItem(key);
-      }
+      clearDataCaches(localStorage as unknown as Storage);
       setMessage("کش داده پاک شد؛ اپ دوباره از منبع می‌خواند.");
       window.setTimeout(() => window.location.reload(), 600);
     } catch {
@@ -108,7 +112,7 @@ export function SettingsPage() {
 
   function reportError() {
     try {
-      const logs = localStorage.getItem("sr:error-log:v1") || "هیچ خطایی ثبت نشده است.";
+      const logs = localStorage.getItem(STORAGE_KEYS.errorLog) || "هیچ خطایی ثبت نشده است.";
       // Show the log to the user so they can copy/share it with the developer.
       window.prompt("آخرین خطاهای ثبتشده (برای کپی کردن):", logs.slice(0, 4000));
     } catch {
@@ -117,18 +121,13 @@ export function SettingsPage() {
   }
 
   function clearFavorites() {
-    if (!window.confirm("همهٔ ستاره‌ها (سریال و فیلم) حذف شوند؟")) return;
+    if (!window.confirm(personalStoresConfirmText())) return;
     try {
-      localStorage.removeItem("sr:favorites:v1");
-      localStorage.removeItem("sr:favorites:v2");
-      localStorage.removeItem("sr:movie-favorites:v1");
-      localStorage.removeItem("sr:movie-track:v1");
-      window.dispatchEvent(new Event("sr-favorites-changed"));
-      window.dispatchEvent(new Event("sr-movie-favorites-changed"));
-      window.dispatchEvent(new Event("sr-movie-track-changed"));
-      setMessage("ستاره‌ها پاک شدند.");
+      clearPersonalStores(localStorage as unknown as Storage);
+      notifyPersonalStoresCleared(window);
+      setMessage("همهٔ داده‌های شخصی پاک شد.");
     } catch {
-      setMessage("پاک کردن ستاره‌ها ممکن نشد.");
+      setMessage("پاک کردن داده‌های شخصی ممکن نشد.");
     }
   }
 
@@ -188,8 +187,9 @@ export function SettingsPage() {
           </button>
         </div>
         <p className="mt-2 text-caption leading-relaxed text-muted">
-          برنامهٔ امروز و فردا هر دقیقه بررسی می‌شود و فهرست کامل هر ۶ ساعت به‌روزرسانی می‌شود. تاریخ‌ها و ساعت
-          پخش به وقت تهران هستند.
+          برنامهٔ روی همین گوشی هر دقیقه بازمحاسبه می‌شود، ولی از اینترنت فقط هر{" "}
+          {toPersianDigits(SCHEDULE_FULL_REFRESH_HOURS)} ساعت خوانده می‌شود؛ تاریخ‌ها و ساعت پخش به وقت تهران
+          هستند.
         </p>
       </section>
 
@@ -244,7 +244,7 @@ export function SettingsPage() {
           </div>
         </div>
         <p className="mt-2 text-caption leading-relaxed text-muted">
-          یادآوری هر سریال در صفحهٔ جزئیات آن قابل تنظیم است. یادآوریها در ساعت مناسب ۰۸:۰۰ تا ۲۲:۰۰ به وقت تهران ارسال میشوند تا مزاحم خواب نشوند.
+          یادآوری هر سریال در صفحهٔ جزئیات آن قابل تنظیم است. یادآوریها فقط در بازهٔ {reminderWindowNote()} به وقت تهران ارسال میشوند تا مزاحم خواب نشوند.
         </p>
         <div className="mt-3 rounded-xl border border-edge/10 bg-black/25 p-3">
           <div className="flex items-center justify-between gap-3">
@@ -405,16 +405,16 @@ export function SettingsPage() {
       )}
 
       <section className="rounded-card border border-edge/10 bg-panel/70 p-4">
-        <h2 className="mb-2 text-sm font-bold text-white">ستاره‌ها</h2>
+        <h2 className="mb-2 text-sm font-bold text-white">داده‌های شخصی</h2>
         <p className="text-caption leading-relaxed text-muted">
-          ستاره‌ها روی همین گوشی ذخیره می‌شوند و با بستن اپ پاک نمی‌شوند.
+          ستاره‌ها، قسمت‌های دیده‌شده، تاریخچهٔ جستجو و لینک‌های دانلود دیده‌شده روی همین گوشی ذخیره می‌شوند و با بستن اپ پاک نمی‌شوند.
         </p>
         <button
           type="button"
           onClick={clearFavorites}
           className="mt-3 rounded-lg border border-red-400/25 bg-red-500/10 px-3.5 py-2 text-xs text-red-200"
         >
-          حذف همهٔ ستاره‌ها
+          حذف همهٔ داده‌های شخصی
         </button>
       </section>
 
@@ -522,7 +522,7 @@ export function SettingsPage() {
           type="button"
           onClick={() => {
             try {
-              const logs = (localStorage.getItem("sr:error-log:v1") || "").slice(0, 900);
+              const logs = (localStorage.getItem(STORAGE_KEYS.errorLog) || "").slice(0, 900);
               const body = encodeURIComponent(
                 `نسخه: ${__APP_VERSION__}\\nپلتفرم: ${isNativeApp() ? "اندروید (WebView)" : "وب"}\\n\\nشرح مشکل:\\n\\n\\n---\\nلاگ:\\n${logs}`,
               );

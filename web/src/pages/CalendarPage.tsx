@@ -12,32 +12,24 @@ import {
   jalaliDate,
   jalaliDateParts,
   jalaliParts,
-  tehranClock,
   tehranParts,
   toIsoDay,
   toPersianDigits,
   weekdayName,
 } from "../lib/date";
 import { movieStage, tehranTodayISO } from "../lib/movies";
+import {
+  byClock,
+  entryBadge,
+  entryClock,
+  entrySource,
+  type CalendarItem,
+} from "../lib/calendar-entry";
 import { Poster } from "../components/Poster";
 import { buildIcs, downloadTextFile, icsFilename } from "../lib/ics";
 import { EmptyState } from "../components/StateViews";
 import { CalendarDays, Star } from "lucide-react";
 import { isNativeApp, saveCalendarFile } from "../lib/native";
-
-interface CalendarItem {
-  key: string;
-  day: string;
-  title: string;
-  subtitle: string;
-  clock: string;
-  path: string;
-  source: "tmdb" | "tvmaze";
-  kind: "series" | "movie";
-  posterPath?: string | null;
-  posterOriginal?: string | null;
-  favorite: boolean;
-}
 
 function pad(value: number) {
   return value < 10 ? `0${value}` : String(value);
@@ -111,13 +103,13 @@ export default function CalendarPage() {
       if (!parts) continue;
       const day = toIsoDay({ y: parts.y, m: parts.m, d: parts.d });
       if (!validDays.has(day)) continue;
-      const source = show.source === "tmdb" ? "tmdb" : "tmdb";
+      const source = entrySource(show);
       result.push({
         key: `show-${source}-${show.id}-${day}`,
         day,
         title: show.title,
         subtitle: show.seasonNumber ? `فصل ${toPersianDigits(show.seasonNumber)}` : show.network ?? "سریال",
-        clock: source === "tmdb" ? "زمان اعلام نشده" : tehranClock(show.airstamp),
+        clock: entryClock(show),
         path: `/tv/${show.id}`,
         source,
         kind: "series",
@@ -145,7 +137,7 @@ export default function CalendarPage() {
         subtitle: next?.season && next?.number
           ? `فصل ${toPersianDigits(next.season)} · قسمت ${toPersianDigits(next.number)}`
           : show.network ?? "سریال",
-        clock: show.source === "tmdb" ? "زمان اعلام نشده" : tehranClock(show.airstamp),
+        clock: entryClock(show),
         path: `/tv/${show.id}`,
         source: show.source ?? "tmdb",
         kind: "series",
@@ -170,7 +162,7 @@ export default function CalendarPage() {
           next.season && next.number
             ? `فصل ${toPersianDigits(next.season)} · قسمت ${toPersianDigits(next.number)}`
             : show.network ?? "سریال",
-        clock: "زمان اعلام نشده",
+        clock: entryClock({ source: "tmdb", airtime: null, airstamp: null }),
         path: `/tv/${show.id}`,
         source: "tmdb",
         kind: "series",
@@ -200,7 +192,7 @@ export default function CalendarPage() {
         day,
         title: movie.title,
         subtitle,
-        clock: "زمان اعلام نشده",
+        clock: entryClock({ source: "tmdb", airtime: null, airstamp: day }),
         path: `/movie/${movie.id}`,
         source: "tmdb",
         kind: "movie",
@@ -224,7 +216,7 @@ export default function CalendarPage() {
   const selected = activeDay && counts.has(activeDay) ? activeDay : days.find((day) => counts.has(day.key))?.key ?? days[0].key;
   const visible = items
     .filter((item) => item.day === selected)
-    .sort((a, b) => a.clock.localeCompare(b.clock) || a.title.localeCompare(b.title, "fa"));
+    .sort(byClock);
 
   const monthLabel = useMemo(() => {
     if (view !== "month" || days.length === 0) return "";
@@ -385,14 +377,7 @@ export default function CalendarPage() {
       ) : (
         <div className="space-y-2">
           {visible.map((item) => {
-            const badge =
-              item.kind === "movie"
-                ? item.subtitle === "انتشار دیجیتال"
-                  ? { text: "دیجیتال", className: "bg-emerald-400/90 text-emerald-950" }
-                  : { text: "اکران", className: "bg-sky-400/90 text-sky-950" }
-                : item.source === "tmdb"
-                  ? { text: "روی آنتن", className: "bg-sky-400/90 text-sky-950" }
-                  : { text: "رادار", className: "bg-amber-400/90 text-ink-950" };
+            const badge = entryBadge(item);
             return (
               <Link key={item.key} to={item.path} className="sr-no-tap block">
                 <article className="flex items-center gap-3 rounded-card border border-edge/10 bg-panel/80 p-3">
@@ -427,7 +412,7 @@ export default function CalendarPage() {
       )}
 
       <p className="text-caption leading-relaxed text-ink-300">
-        دادهها از TMDB میآیند. ساعت دقیق پخش تنها برای سریالهای رادار موجود است؛ برای فیلمها و سریالهای روی آنتن فقط تاریخ اعلام شده است.
+        ورودیهای رادار از TVMaze و ورودیهای روی آنتن از TMDB میآیند. ساعت دقیق پخش تنها برای سریالهای رادار موجود است؛ برای فیلمها و سریالهای روی آنتن فقط تاریخ اعلام شده است.
       </p>
     </div>
   );

@@ -72,7 +72,7 @@ export function DownloadsWatchlist() {
     const byKey = new Map<string, WatchEntry>();
 
     const seriesRows = favorites.items.map((favorite) => {
-      const source = favorite.source === "tmdb" ? "tmdb" : "tmdb";
+      const source = favorite.source === "tvmaze" ? "tvmaze" : "tmdb";
       const key = seriesDownloadKey(favorite.showId, source);
       const keyString = favoriteKey(favorite.showId, favorite.source);
       const show = schedule.shows.find((item) => favoriteKey(item.id, item.source ?? "tmdb") === keyString)

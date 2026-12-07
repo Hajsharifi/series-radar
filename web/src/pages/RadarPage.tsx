@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
-import { Link } from "react-router-dom";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Link, useSearchParams } from "react-router-dom";
 import { useFavorites } from "../hooks/useFavorites";
 import { useScheduleContext } from "../hooks/ScheduleContext";
 import {
@@ -13,13 +13,28 @@ import {
 import { useFavoriteEpisodes } from "../hooks/useFavoriteEpisodes";
 
 import { useLiveTVSections } from "../hooks/useLiveTV";
+import { useMovieFavorites } from "../hooks/useMovies";
 import { usePullToRefresh } from "../hooks/usePullToRefresh";
 import { CATEGORY_LABEL, genreLabel } from "../lib/labels";
 
 import { favoriteKey } from "../lib/favorites";
-import { RADAR_DEFAULTS, countNonDefaultFilters } from "../lib/radar-filters";
-import { radarGroupLimit, type RadarView } from "../lib/radar-group-limit";
-import { readUiState, writeUiState } from "../lib/ui-state";
+import { countNonDefaultFilters } from "../lib/radar-filters";
+import { radarGroupLimit } from "../lib/radar-group-limit";
+import {
+  RADAR_URL_DEFAULTS,
+  clearRadarParams,
+  hasRadarParams,
+  isRadarDefault,
+  parseRadarParams,
+  readLocalRadarState,
+  serializeRadarParams,
+  writeLocalRadarState,
+  type RadarSort,
+  type RadarUrlState,
+} from "../lib/radar-url";
+import { shareView, type ShareResult } from "../lib/share";
+import { rankFeaturedSuggestions, canonicalGenre } from "../lib/featured";
+import { useFeaturedDismissed } from "../hooks/useFeaturedDismissed";
 import {
   toPersianDigits,
   jalaliFromStamp,
@@ -33,7 +48,7 @@ import { MovieCard } from "../components/MovieCard";
 import { fetchBoxOffice } from "../lib/boxoffice";
 import { fetchShowcase, type ShowcaseItem } from "../lib/showcase";
 import { EmptyState, SkeletonCards } from "../components/StateViews";
-import { LayoutGrid, List, Radar, RefreshCw, Rows3, Search, SlidersHorizontal, X } from "lucide-react";
+import { LayoutGrid, List, Radar, RefreshCw, RotateCcw, Rows3, Search, Share2, SlidersHorizontal, X } from "lucide-react";
 import { Button, Chip, Input, SectionHeader } from "../components/ui";
 import { Poster } from "../components/Poster";
 
@@ -45,7 +60,6 @@ const FILTERS: Array<{ key: ShowFilters["category"]; label: string }> = [
 
 const GENRES = ["Drama", "Comedy", "Crime", "Thriller", "Sci-Fi", "Fantasy", "Animation", "Documentary"];
 
-type RadarSort = "date" | "rating" | "popularity" | "alphabetical";
 const SORT_OPTIONS: Array<{ key: RadarSort; label: string }> = [
   { key: "date", label: "تاریخ پخش" },
   { key: "rating", label: "امتیاز" },
@@ -107,30 +121,75 @@ export function RadarPage() {
   const now = useNowTicker(60_000);
   const favorites = useFavorites();
   const favoriteKeys = useFavoriteKeys();
+  const [searchParams, setSearchParams] = useSearchParams();
+
+  // The URL is the source of truth when it carries radar state; otherwise the
+  // local mirror supplies the user's last view.
+  const radarState = useMemo<RadarUrlState>(
+    () => parseRadarParams(searchParams, readLocalRadarState()),
+    [searchParams],
+  );
+  const {
+    category,
+    onlyPopular,
+    hideUnscripted,
+    language,
+    country,
+    genre,
+    sort: sortBy,
+    view,
+  } = radarState;
 
   const [search, setSearch] = useState("");
-  const [filters, setFilters] = useState<ShowFilters>(() => ({
-    search: "",
-    category: readUiState("radar.category.v2", RADAR_DEFAULTS.category),
-    onlyPopular: readUiState("radar.onlyPopular.v2", RADAR_DEFAULTS.onlyPopular),
-  }));
-  const [genre, setGenre] = useState<string | null>(() => readUiState("radar.genre", null));
-  const [view, setView] = useState<RadarView>(() => readUiState("radar.view", "grid"));
-  const [hideUnscripted, setHideUnscripted] = useState<boolean>(() => readUiState("radar.hideUnscripted", true));
-  const [sortBy, setSortBy] = useState<RadarSort>(() => readUiState("radar.sortBy", "date"));
   const [filtersOpen, setFiltersOpen] = useState(false);
-  const [language, setLanguage] = useState<string>(() => readUiState("radar.language.v2", RADAR_DEFAULTS.language));
-  const [country, setCountry] = useState<string>(() => readUiState("radar.country.v2", RADAR_DEFAULTS.country));
   const [expandedGroups, setExpandedGroups] = useState<Set<string>>(new Set());
+  const [shareStatus, setShareStatus] = useState<ShareResult | "idle">("idle");
+  const shareStatusTimer = useRef<number | null>(null);
 
-  useEffect(() => writeUiState("radar.category.v2", filters.category), [filters.category]);
-  useEffect(() => writeUiState("radar.onlyPopular.v2", filters.onlyPopular), [filters.onlyPopular]);
-  useEffect(() => writeUiState("radar.genre", genre), [genre]);
-  useEffect(() => writeUiState("radar.view", view), [view]);
-  useEffect(() => writeUiState("radar.hideUnscripted", hideUnscripted), [hideUnscripted]);
-  useEffect(() => writeUiState("radar.sortBy", sortBy), [sortBy]);
-  useEffect(() => writeUiState("radar.language.v2", language), [language]);
-  useEffect(() => writeUiState("radar.country.v2", country), [country]);
+  useEffect(
+    () => () => {
+      if (shareStatusTimer.current !== null) window.clearTimeout(shareStatusTimer.current);
+    },
+    [],
+  );
+
+  const filters = useMemo<ShowFilters>(
+    () => ({ search: "", category, onlyPopular }),
+    [category, onlyPopular],
+  );
+
+  // The local mirror is written by user actions only (`updateRadarState`,
+  // `clearFilters`, `clearFilterPanel`). Adopting a shared link must not
+  // overwrite the recipient's own remembered view.
+
+  // A local-first cold start has no radar query yet; put the remembered view
+  // into the URL so the address bar always describes what is on screen.
+  useEffect(() => {
+    if (hasRadarParams(searchParams)) return;
+    const local = readLocalRadarState();
+    if (isRadarDefault(local)) return;
+    setSearchParams(
+      (prev) => {
+        const params = clearRadarParams(prev);
+        serializeRadarParams(local).forEach((value, key) => params.set(key, value));
+        return params;
+      },
+      { replace: true },
+    );
+  }, [searchParams, setSearchParams]);
+
+  function updateRadarState(patch: Partial<RadarUrlState>) {
+    const next = { ...radarState, ...patch };
+    writeLocalRadarState(next);
+    setSearchParams(
+      (prev) => {
+        const params = clearRadarParams(prev);
+        serializeRadarParams(next).forEach((value, key) => params.set(key, value));
+        return params;
+      },
+      { replace: true },
+    );
+  }
 
   usePullToRefresh(() => schedule.refresh(), { threshold: 80 });
 
@@ -182,23 +241,82 @@ export function RadarPage() {
     country,
   });
   const hasFilters = activeFilterCount > 0;
+  const hasNonDefaultRadarState = !isRadarDefault(radarState);
 
+  const shareStatusLabel =
+    shareStatus === "copied"
+      ? "لینک کپی شد"
+      : shareStatus === "shared"
+        ? "نما به اشتراک گذاشته شد"
+        : shareStatus === "failed"
+          ? "اشتراک‌گذاری ممکن نشد"
+          : "";
+
+  // Reset clears every radar param — the six filters, sort and view — and
+  // writes the defaults to the local mirror in the same action, so a cleared
+  // filter cannot come back on unmount.
   function clearFilters() {
     setSearch("");
-    setGenre(RADAR_DEFAULTS.genre);
-    setHideUnscripted(RADAR_DEFAULTS.hideUnscripted);
-    setLanguage(RADAR_DEFAULTS.language);
-    setCountry(RADAR_DEFAULTS.country);
-    setFilters({
-      search: "",
-      category: RADAR_DEFAULTS.category,
-      onlyPopular: RADAR_DEFAULTS.onlyPopular,
+    writeLocalRadarState(RADAR_URL_DEFAULTS);
+    setSearchParams(clearRadarParams(searchParams), { replace: true });
+  }
+
+  // The in-panel «پاک کردن» only resets the six filters; sort and view are
+  // display preferences the user picked independently and must survive it.
+  function clearFilterPanel() {
+    setSearch("");
+    updateRadarState({
+      category: RADAR_URL_DEFAULTS.category,
+      onlyPopular: RADAR_URL_DEFAULTS.onlyPopular,
+      hideUnscripted: RADAR_URL_DEFAULTS.hideUnscripted,
+      language: RADAR_URL_DEFAULTS.language,
+      country: RADAR_URL_DEFAULTS.country,
+      genre: RADAR_URL_DEFAULTS.genre,
     });
+  }
+
+  async function handleShare() {
+    const base = window.location.href.split("#")[0];
+    const query = serializeRadarParams(radarState).toString();
+    const url = `${base}#/${query ? `?${query}` : ""}`;
+    const result = await shareView(url, "رادار سریال‌ها");
+    setShareStatus(result);
+    if (result === "shared" || result === "copied") {
+      if (shareStatusTimer.current !== null) window.clearTimeout(shareStatusTimer.current);
+      shareStatusTimer.current = window.setTimeout(() => {
+        shareStatusTimer.current = null;
+        setShareStatus("idle");
+      }, 2200);
+    }
   }
 
   // Live TV hooks
   const liveTV = useLiveTVSections();
   const favoriteEpisodes = useFavoriteEpisodes();
+  const movieFavorites = useMovieFavorites();
+  const featuredDismissed = useFeaturedDismissed();
+  const favoriteGenres = useMemo(() => {
+    const genres = new Set<string>();
+    for (const show of schedule.shows) {
+      if (!favoriteKeys.has(favoriteKey(show.id, show.source ?? "tmdb"))) continue;
+      for (const genre of show.genres ?? []) {
+        const canonical = canonicalGenre(genre);
+        if (canonical) genres.add(genre);
+      }
+    }
+    return [...genres];
+  }, [schedule.shows, favoriteKeys]);
+  const suggestions = useMemo(() => {
+    // Personalisation stays on-device and needs a taste signal to be meaningful.
+    if (favorites.items.length < 3) return [];
+    return rankFeaturedSuggestions(schedule.shows, {
+      favoriteKeys,
+      favoriteGenres,
+      dismissedKeys: featuredDismissed.keys,
+      limit: 6,
+    });
+  }, [favorites.items.length, schedule.shows, favoriteKeys, favoriteGenres, featuredDismissed.keys]);
+
   const [radarMovies, setRadarMovies] = useState<Movie[]>([]);
   const [showcase, setShowcase] = useState<ShowcaseItem[]>([]);
   useEffect(() => {
@@ -335,7 +453,7 @@ export function RadarPage() {
           </div>
           <select
             value={sortBy}
-            onChange={(event) => setSortBy(event.target.value as RadarSort)}
+            onChange={(event) => updateRadarState({ sort: event.target.value as RadarSort })}
             aria-label="مرتب سازی"
             className="h-10 shrink-0 rounded-control border border-edge/12 bg-black/20 px-2 text-caption text-ink-200 focus:border-brand/60 focus:outline-none"
           >
@@ -360,12 +478,30 @@ export function RadarPage() {
           </Button>
         </div>
 
+        <div className="flex flex-wrap items-center gap-2">
+          {hasNonDefaultRadarState && (
+            <Button variant="ghost" size="sm" onClick={clearFilters}>
+              <RotateCcw className="h-3.5 w-3.5" strokeWidth={1.8} />
+              بازنشانی فیلترها
+            </Button>
+          )}
+          <Button variant="ghost" size="sm" onClick={() => { void handleShare(); }}>
+            <Share2 className="h-3.5 w-3.5" strokeWidth={1.8} />
+            اشتراک نما
+          </Button>
+          {shareStatusLabel && (
+            <span role="status" aria-live="polite" className="text-caption text-muted">
+              {shareStatusLabel}
+            </span>
+          )}
+        </div>
+
         {filtersOpen && (
           <div className="sr-pop space-y-4 rounded-card border border-edge/10 bg-panel/80 p-4">
             <div className="flex items-center justify-between gap-2">
               <p className="text-title text-copy">فیلترها</p>
               {activeFilterCount > 0 && (
-                <Button variant="ghost" size="sm" onClick={clearFilters}>
+                <Button variant="ghost" size="sm" onClick={clearFilterPanel}>
                   پاک کردن
                 </Button>
               )}
@@ -378,7 +514,7 @@ export function RadarPage() {
                   <Chip
                     key={item.key}
                     selected={filters.category === item.key}
-                    onClick={() => setFilters((prev) => ({ ...prev, category: item.key }))}
+                    onClick={() => updateRadarState({ category: item.key })}
                   >
                     {item.label}
                   </Chip>
@@ -390,14 +526,14 @@ export function RadarPage() {
               <Chip
                 tone="info"
                 selected={filters.onlyPopular}
-                onClick={() => setFilters((prev) => ({ ...prev, onlyPopular: !prev.onlyPopular }))}
+                onClick={() => updateRadarState({ onlyPopular: !onlyPopular })}
               >
                 فقط محبوب‌ها
               </Chip>
               <Chip
                 tone="success"
                 selected={hideUnscripted}
-                onClick={() => setHideUnscripted((value) => !value)}
+                onClick={() => updateRadarState({ hideUnscripted: !hideUnscripted })}
               >
                 بدون رئالیتی/تاک‌شو
               </Chip>
@@ -406,7 +542,7 @@ export function RadarPage() {
             <div>
               <p className="text-label text-muted">ژانر</p>
               <div className="mt-2 flex flex-wrap gap-1.5">
-                <Chip tone="neutral" selected={genre === null} onClick={() => setGenre(null)}>
+                <Chip tone="neutral" selected={genre === null} onClick={() => updateRadarState({ genre: null })}>
                   همه ژانرها
                 </Chip>
                 {GENRES.map((item) => (
@@ -414,7 +550,7 @@ export function RadarPage() {
                     key={item}
                     tone="neutral"
                     selected={genre === item}
-                    onClick={() => setGenre((prev) => (prev === item ? null : item))}
+                    onClick={() => updateRadarState({ genre: genre === item ? null : item })}
                   >
                     {genreLabel(item)}
                   </Chip>
@@ -427,7 +563,7 @@ export function RadarPage() {
                 زبان
                 <select
                   value={language}
-                  onChange={(event) => setLanguage(event.target.value)}
+                  onChange={(event) => updateRadarState({ language: event.target.value })}
                   className="mt-1.5 h-10 w-full rounded-control border border-edge/12 bg-black/20 px-3 text-body text-copy focus:border-brand/60 focus:outline-none"
                 >
                   {LANGUAGE_FILTERS.map((item) => (
@@ -439,7 +575,7 @@ export function RadarPage() {
                 کشور
                 <select
                   value={country}
-                  onChange={(event) => setCountry(event.target.value)}
+                  onChange={(event) => updateRadarState({ country: event.target.value })}
                   className="mt-1.5 h-10 w-full rounded-control border border-edge/12 bg-black/20 px-3 text-body text-copy focus:border-brand/60 focus:outline-none"
                 >
                   {COUNTRY_FILTERS.map((item) => (
@@ -483,6 +619,38 @@ export function RadarPage() {
         </section>
       )}
 
+      {suggestions.length > 0 && !hasNarrowingFilters && (
+        <section>
+          <SectionHeader
+            className="mb-3"
+            title="پیشنهاد رادار"
+            description="بر اساس ستاره‌ها و سلیقهٔ تو، فقط روی همین دستگاه"
+          />
+          <div className="space-y-2">
+            {suggestions.map(({ show, reasons }) => (
+              <div
+                key={`${show.source ?? "tmdb"}:${show.id}`}
+                className="flex flex-wrap items-center gap-3 rounded-card border border-edge/10 bg-panel/70 p-3"
+              >
+                <Link to={`/tv/${show.id}`} className="min-w-0 flex-1 truncate text-copy hover:text-brand">
+                  {show.title}
+                </Link>
+                <span className="rounded-full bg-white/6 px-2.5 py-1 text-caption text-ink-200">
+                  {reasons[0] ?? "پیشنهاد محلی"}
+                </span>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => featuredDismissed.dismiss(`${show.source ?? "tmdb"}:${show.id}`)}
+                >
+                  خبر ندارم
+                </Button>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+
       {radarMovies.length > 0 && !hasNarrowingFilters && (
         <section>
           <SectionHeader
@@ -496,8 +664,8 @@ export function RadarPage() {
                 key={movie.id}
                 movie={movie}
                 tab="quality"
-                favorite={false}
-                onToggleFavorite={() => {}}
+                favorite={movieFavorites.ids.has(movie.id)}
+                onToggleFavorite={(item) => movieFavorites.toggle(item.id)}
               />
             ))}
           </div>
@@ -586,7 +754,13 @@ export function RadarPage() {
         <SectionHeader
           className="mb-4"
           title={schedule.loading ? "در حال دریافت برنامه" : `${toPersianDigits(filtered.length)} سریال زیر رادار`}
-          description={hasFilters ? "فیلترها اعمال شده‌اند" : "بر اساس زمان پخش به وقت تهران"}
+          description={
+            hasFilters
+              ? "فیلترها اعمال شده‌اند"
+              : sortBy === "date"
+                ? "بر اساس زمان پخش به وقت تهران"
+                : "بر اساس مرتب‌سازی انتخابی"
+          }
           action={
             <div className="flex items-center gap-1">
               <Button
@@ -594,7 +768,7 @@ export function RadarPage() {
                 size="icon"
                 className="h-9 w-9"
                 aria-label="نمایش کارت‌ها"
-                onClick={() => setView("grid")}
+                onClick={() => updateRadarState({ view: "grid" })}
               >
                 <LayoutGrid className="h-4 w-4" strokeWidth={1.8} />
               </Button>
@@ -603,7 +777,7 @@ export function RadarPage() {
                 size="icon"
                 className="h-9 w-9"
                 aria-label="نمایش فهرستی"
-                onClick={() => setView("list")}
+                onClick={() => updateRadarState({ view: "list" })}
               >
                 <List className="h-4 w-4" strokeWidth={1.8} />
               </Button>
@@ -612,7 +786,7 @@ export function RadarPage() {
                 size="icon"
                 className="h-9 w-9"
                 aria-label="نمایش فشرده"
-                onClick={() => setView("compact")}
+                onClick={() => updateRadarState({ view: "compact" })}
               >
                 <Rows3 className="h-4 w-4" strokeWidth={1.8} />
               </Button>

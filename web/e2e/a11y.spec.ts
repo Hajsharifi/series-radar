@@ -1,7 +1,22 @@
 import { test, expect } from "@playwright/test";
 import AxeBuilder from "@axe-core/playwright";
 
-for (const path of ["/", "/#/favorites", "/#/calendar", "/#/search"]) {
+const ROUTES = [
+  "/",
+  "/#/movies",
+  "/#/boxoffice",
+  "/#/favorites",
+  "/#/my-radar",
+  "/#/calendar",
+  "/#/search",
+  "/#/settings",
+  "/#/movie-history",
+  "/#/tv/95396",
+  "/#/movie/603",
+  "/#/person/287",
+];
+
+for (const path of ROUTES) {
   test(`no serious a11y violations on ${path}`, async ({ page }) => {
     await page.goto(path);
     await page.waitForTimeout(2000);

@@ -1,8 +1,9 @@
 /** Small persisted UI state (tabs / filters) so the in-app back button returns
  * to exactly the same view the user left. Kept in sessionStorage: it survives
  * navigation inside the app but is forgotten when the browser/app tab closes. */
+import { STORAGE_KEYS } from "./storage-keys";
 
-const PREFIX = "sr:ui:";
+const PREFIX = STORAGE_KEYS.uiPrefix;
 
 export function readUiState<T>(key: string, fallback: T): T {
   try {

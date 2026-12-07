@@ -1,4 +1,5 @@
-const STORAGE_KEY = "sr:featured-dismissed:v1";
+import { STORAGE_KEYS } from "./storage-keys";
+const STORAGE_KEY = STORAGE_KEYS.featuredDismissed;
 const MAX_ITEMS = 200;
 
 function read(): string[] {

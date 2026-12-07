@@ -1,9 +1,9 @@
 import type { BoxOfficePayload } from "../types";
 import { MOVIE_API } from "./movies";
 import BOXOFFICE_SEED from "./boxoffice-seed.json";
+import { STORAGE_KEYS } from "./storage-keys";
 
-const CACHE_KEY = "sr:boxoffice:v1";
-const TTL_MS = 60 * 60 * 1000;
+const CACHE_KEY = STORAGE_KEYS.boxoffice;
 
 const SEED = BOXOFFICE_SEED as unknown as BoxOfficePayload;
 
@@ -22,8 +22,8 @@ export function cachedBoxOffice(): BoxOfficeResult | null {
     if (!raw) return null;
     const parsed = JSON.parse(raw) as { at: number; payload: BoxOfficePayload };
     if (!parsed.payload) return null;
-    const source = Date.now() - (parsed.at ?? 0) <= TTL_MS ? "cache" : "cache";
-    return { payload: parsed.payload, source };
+    // A cached payload is served whether or not it is still inside the TTL.
+    return { payload: parsed.payload, source: "cache" };
   } catch {
     return null;
   }

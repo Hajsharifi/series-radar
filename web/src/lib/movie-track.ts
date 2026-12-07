@@ -1,10 +1,11 @@
+import { STORAGE_KEYS } from "./storage-keys";
 export interface TrackedMovie {
   movieId: number;
   addedAt: string;
   reminderEnabled: boolean;
 }
 
-const STORAGE_KEY = "sr:movie-track:v1";
+const STORAGE_KEY = STORAGE_KEYS.movieTrack;
 const EVENT = "sr-movie-track-changed";
 
 export function getTrackedMovies(): TrackedMovie[] {

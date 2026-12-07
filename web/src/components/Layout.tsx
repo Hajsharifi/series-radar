@@ -4,6 +4,7 @@ import {
   CalendarDays,
   Ellipsis,
   Film,
+  ListChecks,
   Radar,
   RefreshCw,
   Search,
@@ -30,6 +31,7 @@ const NAV: Array<{ to: string; label: string; icon: LucideIcon }> = [
   { to: "/movies", label: "فیلم‌ها", icon: Film },
   { to: "/boxoffice", label: "گیشه", icon: Ticket },
   { to: "/favorites", label: "ستاره‌ها", icon: Star },
+  { to: "/my-radar", label: "رادار من", icon: ListChecks },
 ];
 
 export function Layout() {
@@ -136,15 +138,6 @@ export function Layout() {
                   role="menu"
                   className="sr-pop absolute left-0 top-full z-40 mt-2 w-44 overflow-hidden rounded-card border border-edge/15 bg-panel-raised p-1 shadow-float"
                 >
-                  <Link
-                    to="/boxoffice"
-                    role="menuitem"
-                    onClick={() => setMoreOpen(false)}
-                    className="flex items-center gap-2 rounded-control px-3 py-2 text-caption text-copy transition hover:bg-white/6"
-                  >
-                    <Ticket className="h-4 w-4 text-muted" strokeWidth={1.8} />
-                    گیشه
-                  </Link>
                   <Link
                     to="/settings"
                     role="menuitem"

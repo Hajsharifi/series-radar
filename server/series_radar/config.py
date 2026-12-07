@@ -3,7 +3,18 @@
 import datetime as dt
 import os
 
+def _product_version() -> str:
+    try:
+        import json
+        from pathlib import Path
+        data = json.loads((Path(__file__).resolve().parents[2] / "version.json").read_text())
+        return str(data.get("version", "0.0.0"))
+    except Exception:
+        return os.environ.get("SERIES_RADAR_VERSION", "0.0.0")
+
+
 PORT = int(os.environ.get("SERIES_RADAR_PORT", "8090"))
+VERSION = _product_version()
 BASE_DIR = os.environ.get("SERIES_RADAR_HOME", "/opt/series-radar-api")
 CACHE_DIR = os.environ.get("SERIES_RADAR_CACHE", os.path.join(BASE_DIR, "cache"))
 TEHRAN_TZ = dt.timezone(dt.timedelta(hours=3, minutes=30))
@@ -11,7 +22,27 @@ TOKEN_FILE = os.environ.get("TMDB_TOKEN_FILE", os.path.join(BASE_DIR, "token"))
 TMDB = "https://api.themoviedb.org/3"
 TVMaze = "https://api.tvmaze.com"
 BOM = "https://www.boxofficemojo.com"
-OMDB = "http://www.omdbapi.com"
+
+# Only these browser origins may read the API. Anything else gets no CORS
+# header, which blocks scripted cross-origin reads in every current browser.
+ALLOWED_ORIGINS = frozenset(
+    value.strip()
+    for value in os.environ.get(
+        "SERIES_RADAR_ALLOWED_ORIGINS",
+        "https://radar.hajsharifi.online,"
+        "https://appassets.androidplatform.net,"
+        "http://localhost:4199,"
+        "http://127.0.0.1:4199,"
+        "http://localhost:5173,"
+        "http://127.0.0.1:5173",
+    ).split(",")
+    if value.strip()
+)
+# When set, /api/metrics requires this token. When unset, proxied requests
+# (nginx always sets X-Forwarded-For) are refused, so the endpoint is never
+# anonymously public in production.
+METRICS_TOKEN = os.environ.get("SERIES_RADAR_METRICS_TOKEN", "")
+OMDB = "https://www.omdbapi.com"
 UA = (
     "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
     "(KHTML, like Gecko) Chrome/120.0 Safari/537.36"
