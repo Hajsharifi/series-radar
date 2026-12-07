@@ -6,6 +6,7 @@ import { useMovieFavorites } from "../hooks/useMovies";
 import { usePullToRefresh } from "../hooks/usePullToRefresh";
 import { leadHoursLabel, relativeSyncLabel, reminderWindowNote, toPersianDigits } from "../lib/date";
 import { LEAD_OPTIONS, getSettings, setDefaultLeadHours, setQuietHours } from "../lib/settings";
+import { SCHEDULE_FULL_REFRESH_HOURS } from "../lib/tvmaze";
 import {
   checkDownloadLinksNow,
   checkMovieWatchlistNow,
@@ -186,8 +187,9 @@ export function SettingsPage() {
           </button>
         </div>
         <p className="mt-2 text-caption leading-relaxed text-muted">
-          برنامهٔ روی همین گوشی هر دقیقه بازمحاسبه می‌شود، ولی از اینترنت فقط هر ۶ ساعت خوانده می‌شود؛ تاریخ‌ها و ساعت
-          پخش به وقت تهران هستند.
+          برنامهٔ روی همین گوشی هر دقیقه بازمحاسبه می‌شود، ولی از اینترنت فقط هر{" "}
+          {toPersianDigits(SCHEDULE_FULL_REFRESH_HOURS)} ساعت خوانده می‌شود؛ تاریخ‌ها و ساعت پخش به وقت تهران
+          هستند.
         </p>
       </section>
 

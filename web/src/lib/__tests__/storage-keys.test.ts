@@ -75,24 +75,8 @@ describe("canonical storage keys", () => {
     expect([...groups].sort()).toEqual([...ALL_STORAGE_KEYS].sort());
   });
 
-  it("separates personal keys from re-fetchable cache keys", () => {
-    expect(isStorageKey(STORAGE_KEYS.favorites)).toBe(true);
-    // Built piecewise so this file never trips its own drift check.
-    expect(isStorageKey(["sr:", "not-a-key"].join(""))).toBe(false);
-    // The two stores that hold watched progress and reminders are personal.
-    expect(isPersonalKey(STORAGE_KEYS.episodeTracking)).toBe(true);
-    expect(isPersonalKey(STORAGE_KEYS.movieRemovals)).toBe(true);
-    expect(isPersonalKey(STORAGE_KEYS.searchHistory)).toBe(true);
-    // Cached API responses are not.
-    expect(isPersonalKey(STORAGE_KEYS.schedule)).toBe(false);
-    expect(isPersonalKey(STORAGE_KEYS.networkPrefix)).toBe(false);
-    // A derived per-URL cache entry is still a cache key.
-    expect(isCacheKey(STORAGE_KEYS.networkPrefix + "https://example.com/api")).toBe(true);
-    expect(isCacheKey(STORAGE_KEYS.moviesPrefix + "quality")).toBe(true);
-    expect(isCacheKey(STORAGE_KEYS.favorites)).toBe(false);
-  });
 
-  it("separates personal keys from re-fetchable cache keys", () => {
+  it("classifies a key as personal, preference, cache or local", () => {
     expect(isStorageKey(STORAGE_KEYS.favorites)).toBe(true);
     // Built piecewise so this file never trips its own drift check.
     expect(isStorageKey(["sr:", "not-a-key"].join(""))).toBe(false);

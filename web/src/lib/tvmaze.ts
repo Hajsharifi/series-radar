@@ -11,6 +11,8 @@ import { STORAGE_KEYS } from "./storage-keys";
 
 const CACHE_KEY = STORAGE_KEYS.schedule;
 const FULL_TTL_MS = 6 * 60 * 60 * 1000;
+/** Exported so the Settings copy can quote the real cadence. */
+export const SCHEDULE_FULL_REFRESH_HOURS = FULL_TTL_MS / 3_600_000;
 const MINUTE_KEY = STORAGE_KEYS.minute;
 
 export interface ScheduleSnapshot {
