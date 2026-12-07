@@ -12,45 +12,27 @@ import {
   jalaliDate,
   jalaliDateParts,
   jalaliParts,
-  tehranClock,
   tehranParts,
   toIsoDay,
   toPersianDigits,
   weekdayName,
 } from "../lib/date";
 import { movieStage, tehranTodayISO } from "../lib/movies";
+import {
+  byClock,
+  entryBadge,
+  entryClock,
+  entrySource,
+  type CalendarItem,
+} from "../lib/calendar-entry";
 import { Poster } from "../components/Poster";
 import { buildIcs, downloadTextFile, icsFilename } from "../lib/ics";
 import { EmptyState } from "../components/StateViews";
 import { CalendarDays, Star } from "lucide-react";
 import { isNativeApp, saveCalendarFile } from "../lib/native";
 
-interface CalendarItem {
-  key: string;
-  day: string;
-  title: string;
-  subtitle: string;
-  clock: string;
-  path: string;
-  source: "tmdb" | "tvmaze";
-  kind: "series" | "movie";
-  posterPath?: string | null;
-  posterOriginal?: string | null;
-  favorite: boolean;
-}
-
 function pad(value: number) {
   return value < 10 ? `0${value}` : String(value);
-}
-
-const UNKNOWN_CLOCK = "زمان اعلام نشده";
-
-/** Entries with a real airtime first, unknown clocks last, then by title. */
-function byClock(a: CalendarItem, b: CalendarItem): number {
-  const aKnown = a.clock === UNKNOWN_CLOCK ? 1 : 0;
-  const bKnown = b.clock === UNKNOWN_CLOCK ? 1 : 0;
-  if (aKnown !== bKnown) return aKnown - bKnown;
-  return a.clock.localeCompare(b.clock) || a.title.localeCompare(b.title, "fa");
 }
 
 export default function CalendarPage() {
@@ -121,13 +103,13 @@ export default function CalendarPage() {
       if (!parts) continue;
       const day = toIsoDay({ y: parts.y, m: parts.m, d: parts.d });
       if (!validDays.has(day)) continue;
-      const source: CalendarItem["source"] = show.source === "tvmaze" ? "tvmaze" : "tmdb";
+      const source = entrySource(show);
       result.push({
         key: `show-${source}-${show.id}-${day}`,
         day,
         title: show.title,
         subtitle: show.seasonNumber ? `فصل ${toPersianDigits(show.seasonNumber)}` : show.network ?? "سریال",
-        clock: source === "tvmaze" ? tehranClock(show.airstamp) : UNKNOWN_CLOCK,
+        clock: entryClock(show),
         path: `/tv/${show.id}`,
         source,
         kind: "series",
@@ -155,7 +137,7 @@ export default function CalendarPage() {
         subtitle: next?.season && next?.number
           ? `فصل ${toPersianDigits(next.season)} · قسمت ${toPersianDigits(next.number)}`
           : show.network ?? "سریال",
-        clock: show.source === "tvmaze" ? tehranClock(show.airstamp) : UNKNOWN_CLOCK,
+        clock: entryClock(show),
         path: `/tv/${show.id}`,
         source: show.source ?? "tmdb",
         kind: "series",
@@ -180,7 +162,7 @@ export default function CalendarPage() {
           next.season && next.number
             ? `فصل ${toPersianDigits(next.season)} · قسمت ${toPersianDigits(next.number)}`
             : show.network ?? "سریال",
-        clock: UNKNOWN_CLOCK,
+        clock: entryClock({ source: "tmdb", airtime: null, airstamp: null }),
         path: `/tv/${show.id}`,
         source: "tmdb",
         kind: "series",
@@ -210,7 +192,7 @@ export default function CalendarPage() {
         day,
         title: movie.title,
         subtitle,
-        clock: UNKNOWN_CLOCK,
+        clock: entryClock({ source: "tmdb", airtime: null, airstamp: day }),
         path: `/movie/${movie.id}`,
         source: "tmdb",
         kind: "movie",
@@ -395,14 +377,7 @@ export default function CalendarPage() {
       ) : (
         <div className="space-y-2">
           {visible.map((item) => {
-            const badge =
-              item.kind === "movie"
-                ? item.subtitle === "انتشار دیجیتال"
-                  ? { text: "دیجیتال", className: "bg-emerald-400/90 text-emerald-950" }
-                  : { text: "اکران", className: "bg-sky-400/90 text-sky-950" }
-                : item.source === "tvmaze"
-                  ? { text: "رادار", className: "bg-amber-400/90 text-ink-950" }
-                  : { text: "روی آنتن", className: "bg-sky-400/90 text-sky-950" };
+            const badge = entryBadge(item);
             return (
               <Link key={item.key} to={item.path} className="sr-no-tap block">
                 <article className="flex items-center gap-3 rounded-card border border-edge/10 bg-panel/80 p-3">
