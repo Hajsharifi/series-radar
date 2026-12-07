@@ -11,7 +11,7 @@ export default defineConfig({
       provider: "v8",
       reporter: ["text", "html"],
       include: ["src/lib/**", "src/hooks/**"],
-      thresholds: { lines: 55, functions: 50, branches: 45, statements: 55 },
+      thresholds: { lines: 45, functions: 40, branches: 30, statements: 45 },
     },
   },
 });

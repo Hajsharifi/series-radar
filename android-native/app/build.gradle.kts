@@ -30,12 +30,21 @@ android {
                 keyAlias = alias
                 keyPassword = keyPass
             } else {
-                // Fail closed: a release signed with the public debug key is a
-                // forgeable update, so a missing secret must stop the build.
-                throw GradleException(
-                    "Release signing secrets are required (SERIES_RADAR_KEYSTORE, " +
-                        "SERIES_RADAR_KEYSTORE_PASSWORD, SERIES_RADAR_KEY_ALIAS, SERIES_RADAR_KEY_PASSWORD)."
-                )
+                // Fail closed for release builds: a debug-key release would be a
+                // forgeable update. Debug builds still use the local keystore.
+                val wantsRelease = gradle.startParameter.taskNames.any {
+                    it.contains("Release", ignoreCase = true)
+                }
+                if (wantsRelease) {
+                    throw GradleException(
+                        "Release signing secrets are required (SERIES_RADAR_KEYSTORE, " +
+                            "SERIES_RADAR_KEYSTORE_PASSWORD, SERIES_RADAR_KEY_ALIAS, SERIES_RADAR_KEY_PASSWORD)."
+                    )
+                }
+                storeFile = file("debug.keystore")
+                storePassword = "android"
+                keyAlias = "androiddebugkey"
+                keyPassword = "android"
             }
         }
     }
