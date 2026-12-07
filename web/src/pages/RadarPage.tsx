@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { useFavorites } from "../hooks/useFavorites";
 import { useScheduleContext } from "../hooks/ScheduleContext";
@@ -19,11 +19,11 @@ import { CATEGORY_LABEL, genreLabel } from "../lib/labels";
 
 import { favoriteKey } from "../lib/favorites";
 import { countNonDefaultFilters } from "../lib/radar-filters";
-import { radarGroupLimit, type RadarView } from "../lib/radar-group-limit";
+import { radarGroupLimit } from "../lib/radar-group-limit";
 import {
-  RADAR_PARAM_KEYS,
   RADAR_URL_DEFAULTS,
   clearRadarParams,
+  hasRadarParams,
   isRadarDefault,
   parseRadarParams,
   readLocalRadarState,
@@ -121,53 +121,32 @@ export function RadarPage() {
   const favoriteKeys = useFavoriteKeys();
   const [searchParams, setSearchParams] = useSearchParams();
 
-  // The URL wins when it carries radar state; otherwise the local mirror does.
-  const [initialRadar] = useState<RadarUrlState>(() =>
-    parseRadarParams(searchParams, readLocalRadarState()),
+  // The URL is the source of truth when it carries radar state; otherwise the
+  // local mirror supplies the user's last view.
+  const radarState = useMemo<RadarUrlState>(
+    () => parseRadarParams(searchParams, readLocalRadarState()),
+    [searchParams],
   );
+  const {
+    category,
+    onlyPopular,
+    hideUnscripted,
+    language,
+    country,
+    genre,
+    sort: sortBy,
+    view,
+  } = radarState;
 
   const [search, setSearch] = useState("");
-  const [filters, setFilters] = useState<ShowFilters>(() => ({
-    search: "",
-    category: initialRadar.category,
-    onlyPopular: initialRadar.onlyPopular,
-  }));
-  const [genre, setGenre] = useState<string | null>(initialRadar.genre);
-  const [view, setView] = useState<RadarView>(initialRadar.view);
-  const [hideUnscripted, setHideUnscripted] = useState<boolean>(initialRadar.hideUnscripted);
-  const [sortBy, setSortBy] = useState<RadarSort>(initialRadar.sort);
   const [filtersOpen, setFiltersOpen] = useState(false);
-  const [language, setLanguage] = useState<string>(initialRadar.language);
-  const [country, setCountry] = useState<string>(initialRadar.country);
   const [expandedGroups, setExpandedGroups] = useState<Set<string>>(new Set());
   const [shareStatus, setShareStatus] = useState<ShareResult | "idle">("idle");
 
-  const radarState = useMemo<RadarUrlState>(
-    () => ({
-      category: filters.category,
-      onlyPopular: filters.onlyPopular,
-      hideUnscripted,
-      language,
-      country,
-      genre,
-      sort: sortBy,
-      view,
-    }),
-    [filters.category, filters.onlyPopular, hideUnscripted, language, country, genre, sortBy, view],
+  const filters = useMemo<ShowFilters>(
+    () => ({ search: "", category, onlyPopular }),
+    [category, onlyPopular],
   );
-  const radarStateRef = useRef(radarState);
-  radarStateRef.current = radarState;
-
-  function applyRadarState(next: RadarUrlState) {
-    setFilters({ search: "", category: next.category, onlyPopular: next.onlyPopular });
-    setGenre(next.genre);
-    setView(next.view);
-    setHideUnscripted(next.hideUnscripted);
-    setSortBy(next.sort);
-    setLanguage(next.language);
-    setCountry(next.country);
-    writeLocalRadarState(next);
-  }
 
   // Mirror the current view locally so a cold start with no URL params keeps
   // the user's last choices.
@@ -175,31 +154,34 @@ export function RadarPage() {
     writeLocalRadarState(radarState);
   }, [radarState]);
 
-  // Keep the URL in step with the view. Unrelated query params are preserved.
+  // A local-first cold start has no radar query yet; put the remembered view
+  // into the URL so the address bar always describes what is on screen.
   useEffect(() => {
+    if (hasRadarParams(searchParams)) return;
+    const local = readLocalRadarState();
+    if (isRadarDefault(local)) return;
     setSearchParams(
       (prev) => {
-        const next = clearRadarParams(prev);
-        serializeRadarParams(radarState).forEach((value, key) => next.set(key, value));
-        return next;
+        const params = clearRadarParams(prev);
+        serializeRadarParams(local).forEach((value, key) => params.set(key, value));
+        return params;
       },
       { replace: true },
     );
-  }, [radarState, setSearchParams]);
+  }, [searchParams, setSearchParams]);
 
-  // Browser/app back and forward change the URL; adopt that view. This effect
-  // only reacts to URL changes, so it cannot fight the state → URL effect.
-  useEffect(() => {
-    const incoming = new URLSearchParams();
-    for (const key of RADAR_PARAM_KEYS) {
-      const value = searchParams.get(key);
-      if (value !== null) incoming.set(key, value);
-    }
-    if (incoming.toString() === serializeRadarParams(radarStateRef.current).toString()) return;
-    applyRadarState(parseRadarParams(searchParams, readLocalRadarState()));
-    // applyRadarState is stable enough for this URL-driven effect.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [searchParams]);
+  function updateRadarState(patch: Partial<RadarUrlState>) {
+    const next = { ...radarState, ...patch };
+    writeLocalRadarState(next);
+    setSearchParams(
+      (prev) => {
+        const params = clearRadarParams(prev);
+        serializeRadarParams(next).forEach((value, key) => params.set(key, value));
+        return params;
+      },
+      { replace: true },
+    );
+  }
 
   usePullToRefresh(() => schedule.refresh(), { threshold: 80 });
 
@@ -268,17 +250,6 @@ export function RadarPage() {
   function clearFilters() {
     setSearch("");
     writeLocalRadarState(RADAR_URL_DEFAULTS);
-    setFilters({
-      search: "",
-      category: RADAR_URL_DEFAULTS.category,
-      onlyPopular: RADAR_URL_DEFAULTS.onlyPopular,
-    });
-    setGenre(RADAR_URL_DEFAULTS.genre);
-    setView(RADAR_URL_DEFAULTS.view);
-    setHideUnscripted(RADAR_URL_DEFAULTS.hideUnscripted);
-    setSortBy(RADAR_URL_DEFAULTS.sort);
-    setLanguage(RADAR_URL_DEFAULTS.language);
-    setCountry(RADAR_URL_DEFAULTS.country);
     setSearchParams(clearRadarParams(searchParams), { replace: true });
   }
 
@@ -433,7 +404,7 @@ export function RadarPage() {
           </div>
           <select
             value={sortBy}
-            onChange={(event) => setSortBy(event.target.value as RadarSort)}
+            onChange={(event) => updateRadarState({ sort: event.target.value as RadarSort })}
             aria-label="مرتب سازی"
             className="h-10 shrink-0 rounded-control border border-edge/12 bg-black/20 px-2 text-caption text-ink-200 focus:border-brand/60 focus:outline-none"
           >
@@ -494,7 +465,7 @@ export function RadarPage() {
                   <Chip
                     key={item.key}
                     selected={filters.category === item.key}
-                    onClick={() => setFilters((prev) => ({ ...prev, category: item.key }))}
+                    onClick={() => updateRadarState({ category: item.key })}
                   >
                     {item.label}
                   </Chip>
@@ -506,14 +477,14 @@ export function RadarPage() {
               <Chip
                 tone="info"
                 selected={filters.onlyPopular}
-                onClick={() => setFilters((prev) => ({ ...prev, onlyPopular: !prev.onlyPopular }))}
+                onClick={() => updateRadarState({ onlyPopular: !onlyPopular })}
               >
                 فقط محبوب‌ها
               </Chip>
               <Chip
                 tone="success"
                 selected={hideUnscripted}
-                onClick={() => setHideUnscripted((value) => !value)}
+                onClick={() => updateRadarState({ hideUnscripted: !hideUnscripted })}
               >
                 بدون رئالیتی/تاک‌شو
               </Chip>
@@ -522,7 +493,7 @@ export function RadarPage() {
             <div>
               <p className="text-label text-muted">ژانر</p>
               <div className="mt-2 flex flex-wrap gap-1.5">
-                <Chip tone="neutral" selected={genre === null} onClick={() => setGenre(null)}>
+                <Chip tone="neutral" selected={genre === null} onClick={() => updateRadarState({ genre: null })}>
                   همه ژانرها
                 </Chip>
                 {GENRES.map((item) => (
@@ -530,7 +501,7 @@ export function RadarPage() {
                     key={item}
                     tone="neutral"
                     selected={genre === item}
-                    onClick={() => setGenre((prev) => (prev === item ? null : item))}
+                    onClick={() => updateRadarState({ genre: genre === item ? null : item })}
                   >
                     {genreLabel(item)}
                   </Chip>
@@ -543,7 +514,7 @@ export function RadarPage() {
                 زبان
                 <select
                   value={language}
-                  onChange={(event) => setLanguage(event.target.value)}
+                  onChange={(event) => updateRadarState({ language: event.target.value })}
                   className="mt-1.5 h-10 w-full rounded-control border border-edge/12 bg-black/20 px-3 text-body text-copy focus:border-brand/60 focus:outline-none"
                 >
                   {LANGUAGE_FILTERS.map((item) => (
@@ -555,7 +526,7 @@ export function RadarPage() {
                 کشور
                 <select
                   value={country}
-                  onChange={(event) => setCountry(event.target.value)}
+                  onChange={(event) => updateRadarState({ country: event.target.value })}
                   className="mt-1.5 h-10 w-full rounded-control border border-edge/12 bg-black/20 px-3 text-body text-copy focus:border-brand/60 focus:outline-none"
                 >
                   {COUNTRY_FILTERS.map((item) => (
@@ -710,7 +681,7 @@ export function RadarPage() {
                 size="icon"
                 className="h-9 w-9"
                 aria-label="نمایش کارت‌ها"
-                onClick={() => setView("grid")}
+                onClick={() => updateRadarState({ view: "grid" })}
               >
                 <LayoutGrid className="h-4 w-4" strokeWidth={1.8} />
               </Button>
@@ -719,7 +690,7 @@ export function RadarPage() {
                 size="icon"
                 className="h-9 w-9"
                 aria-label="نمایش فهرستی"
-                onClick={() => setView("list")}
+                onClick={() => updateRadarState({ view: "list" })}
               >
                 <List className="h-4 w-4" strokeWidth={1.8} />
               </Button>
@@ -728,7 +699,7 @@ export function RadarPage() {
                 size="icon"
                 className="h-9 w-9"
                 aria-label="نمایش فشرده"
-                onClick={() => setView("compact")}
+                onClick={() => updateRadarState({ view: "compact" })}
               >
                 <Rows3 className="h-4 w-4" strokeWidth={1.8} />
               </Button>
