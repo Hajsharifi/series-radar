@@ -33,6 +33,8 @@ import {
   type RadarUrlState,
 } from "../lib/radar-url";
 import { shareView, type ShareResult } from "../lib/share";
+import { rankFeaturedSuggestions, canonicalGenre } from "../lib/featured";
+import { useFeaturedDismissed } from "../hooks/useFeaturedDismissed";
 import {
   toPersianDigits,
   jalaliFromStamp,
@@ -292,6 +294,29 @@ export function RadarPage() {
   const liveTV = useLiveTVSections();
   const favoriteEpisodes = useFavoriteEpisodes();
   const movieFavorites = useMovieFavorites();
+  const featuredDismissed = useFeaturedDismissed();
+  const favoriteGenres = useMemo(() => {
+    const genres = new Set<string>();
+    for (const show of schedule.shows) {
+      if (!favoriteKeys.has(favoriteKey(show.id, show.source ?? "tmdb"))) continue;
+      for (const genre of show.genres ?? []) {
+        const canonical = canonicalGenre(genre);
+        if (canonical) genres.add(genre);
+      }
+    }
+    return [...genres];
+  }, [schedule.shows, favoriteKeys]);
+  const suggestions = useMemo(() => {
+    // Personalisation stays on-device and needs a taste signal to be meaningful.
+    if (favorites.items.length < 3) return [];
+    return rankFeaturedSuggestions(schedule.shows, {
+      favoriteKeys,
+      favoriteGenres,
+      dismissedKeys: featuredDismissed.keys,
+      limit: 6,
+    });
+  }, [favorites.items.length, schedule.shows, favoriteKeys, favoriteGenres, featuredDismissed.keys]);
+
   const [radarMovies, setRadarMovies] = useState<Movie[]>([]);
   const [showcase, setShowcase] = useState<ShowcaseItem[]>([]);
   useEffect(() => {
@@ -589,6 +614,38 @@ export function RadarPage() {
                 </div>
                 <p className="mt-1 line-clamp-2 text-center text-micro text-muted">{item.title}</p>
               </a>
+            ))}
+          </div>
+        </section>
+      )}
+
+      {suggestions.length > 0 && !hasNarrowingFilters && (
+        <section>
+          <SectionHeader
+            className="mb-3"
+            title="پیشنهاد رادار"
+            description="بر اساس ستاره‌ها و سلیقهٔ تو، فقط روی همین دستگاه"
+          />
+          <div className="space-y-2">
+            {suggestions.map(({ show, reasons }) => (
+              <div
+                key={`${show.source ?? "tmdb"}:${show.id}`}
+                className="flex flex-wrap items-center gap-3 rounded-card border border-edge/10 bg-panel/70 p-3"
+              >
+                <Link to={`/tv/${show.id}`} className="min-w-0 flex-1 truncate text-copy hover:text-brand">
+                  {show.title}
+                </Link>
+                <span className="rounded-full bg-white/6 px-2.5 py-1 text-caption text-ink-200">
+                  {reasons[0] ?? "پیشنهاد محلی"}
+                </span>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => featuredDismissed.dismiss(`${show.source ?? "tmdb"}:${show.id}`)}
+                >
+                  خبر ندارم
+                </Button>
+              </div>
             ))}
           </div>
         </section>

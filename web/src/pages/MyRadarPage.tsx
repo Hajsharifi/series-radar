@@ -12,7 +12,8 @@ import {
 import { removeMovieFavorite } from "../lib/movie-favorites";
 import { removeFavorite } from "../lib/favorites";
 import { buildMyRadarRows, type MyRadarKind } from "../lib/my-radar";
-import { toPersianDigits, toIsoDay } from "../lib/date";
+import { toPersianDigits } from "../lib/date";
+import { tehranTodayISO } from "../lib/movies";
 import { buildIcs, downloadTextFile, icsFilename } from "../lib/ics";
 import { downloadBackup } from "../lib/backup";
 import { saveCalendarFile } from "../lib/native";
@@ -46,10 +47,10 @@ export default function MyRadarPage() {
         movies: catalog.all,
         movieFavorites: movieFavorites.items,
         trackedMovies: tracked,
-        episodeTracking,
-        today: toIsoDay(new Date()),
+        episodeTracking: episodeTracking.state,
+        today: tehranTodayISO(),
       }),
-    [favorites.items, catalog.all, movieFavorites.items, tracked, episodeTracking],
+    [favorites.items, catalog.all, movieFavorites.items, tracked, episodeTracking.state],
   );
 
   const visible = tab === "all" ? rows : rows.filter((row) => row.kind === tab);
