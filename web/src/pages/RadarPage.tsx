@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { useFavorites } from "../hooks/useFavorites";
 import { useScheduleContext } from "../hooks/ScheduleContext";
@@ -142,17 +142,23 @@ export function RadarPage() {
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [expandedGroups, setExpandedGroups] = useState<Set<string>>(new Set());
   const [shareStatus, setShareStatus] = useState<ShareResult | "idle">("idle");
+  const shareStatusTimer = useRef<number | null>(null);
+
+  useEffect(
+    () => () => {
+      if (shareStatusTimer.current !== null) window.clearTimeout(shareStatusTimer.current);
+    },
+    [],
+  );
 
   const filters = useMemo<ShowFilters>(
     () => ({ search: "", category, onlyPopular }),
     [category, onlyPopular],
   );
 
-  // Mirror the current view locally so a cold start with no URL params keeps
-  // the user's last choices.
-  useEffect(() => {
-    writeLocalRadarState(radarState);
-  }, [radarState]);
+  // The local mirror is written by user actions only (`updateRadarState`,
+  // `clearFilters`, `clearFilterPanel`). Adopting a shared link must not
+  // overwrite the recipient's own remembered view.
 
   // A local-first cold start has no radar query yet; put the remembered view
   // into the URL so the address bar always describes what is on screen.
@@ -253,6 +259,20 @@ export function RadarPage() {
     setSearchParams(clearRadarParams(searchParams), { replace: true });
   }
 
+  // The in-panel «پاک کردن» only resets the six filters; sort and view are
+  // display preferences the user picked independently and must survive it.
+  function clearFilterPanel() {
+    setSearch("");
+    updateRadarState({
+      category: RADAR_URL_DEFAULTS.category,
+      onlyPopular: RADAR_URL_DEFAULTS.onlyPopular,
+      hideUnscripted: RADAR_URL_DEFAULTS.hideUnscripted,
+      language: RADAR_URL_DEFAULTS.language,
+      country: RADAR_URL_DEFAULTS.country,
+      genre: RADAR_URL_DEFAULTS.genre,
+    });
+  }
+
   async function handleShare() {
     const base = window.location.href.split("#")[0];
     const query = serializeRadarParams(radarState).toString();
@@ -260,7 +280,11 @@ export function RadarPage() {
     const result = await shareView(url, "رادار سریال‌ها");
     setShareStatus(result);
     if (result === "shared" || result === "copied") {
-      window.setTimeout(() => setShareStatus("idle"), 2200);
+      if (shareStatusTimer.current !== null) window.clearTimeout(shareStatusTimer.current);
+      shareStatusTimer.current = window.setTimeout(() => {
+        shareStatusTimer.current = null;
+        setShareStatus("idle");
+      }, 2200);
     }
   }
 
@@ -452,7 +476,7 @@ export function RadarPage() {
             <div className="flex items-center justify-between gap-2">
               <p className="text-title text-copy">فیلترها</p>
               {activeFilterCount > 0 && (
-                <Button variant="ghost" size="sm" onClick={clearFilters}>
+                <Button variant="ghost" size="sm" onClick={clearFilterPanel}>
                   پاک کردن
                 </Button>
               )}
