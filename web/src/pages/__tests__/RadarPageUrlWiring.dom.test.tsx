@@ -10,7 +10,7 @@ import {
 import { shareView } from "../../lib/share";
 
 vi.mock("../../hooks/useFavorites", () => ({
-  useFavorites: () => ({ toggle: vi.fn() }),
+  useFavorites: () => ({ toggle: vi.fn(), items: [] }),
 }));
 vi.mock("../../hooks/ScheduleContext", () => ({
   useScheduleContext: () => ({ shows: [], refresh: vi.fn() }),
