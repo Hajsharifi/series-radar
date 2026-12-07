@@ -13,6 +13,8 @@ import {
   STORAGE_KEYS,
   isCacheKey,
 } from "./storage-keys";
+import { EPISODE_TRACKING_EVENT } from "./episode-tracking";
+import { SEARCH_HISTORY_EVENT } from "./searchHistory";
 
 /** What «حذف همهٔ ستاره‌ها» deletes, in the order the confirm dialog lists it. */
 export const PERSONAL_STORE_LABELS: Readonly<Record<string, string>> = {
@@ -31,13 +33,17 @@ export const PERSONAL_STORE_LABELS: Readonly<Record<string, string>> = {
   [STORAGE_KEYS.featuredDismissed]: "کاروسل‌های بسته‌شده",
 };
 
-/** Events the stores fire when their key changes, so the UI resyncs. */
+/** Events the stores fire when their key changes, so the UI resyncs. Every
+ * store with an open screen must appear here, or a mounted component keeps
+ * serving the pre-clear values and writes them back on its next update —
+ * which is how deleted watched episodes came back. */
 const PERSONAL_STORE_EVENTS: readonly string[] = [
   "sr-favorites-changed",
   "sr-movie-favorites-changed",
   "sr-movie-track-changed",
   "sr-movie-removals-changed",
-  "sr-episode-tracking-changed",
+  EPISODE_TRACKING_EVENT,
+  SEARCH_HISTORY_EVENT,
 ];
 
 /** Storage keys the cache button clears: exact keys plus their prefixes. */
@@ -69,6 +75,8 @@ export function personalStoresConfirmText(): string {
 
 /** Tells open screens the stores changed. */
 export function notifyPersonalStoresCleared(target: Pick<Window, "dispatchEvent">): void {
+  // Each store's subscribers listen on `window` for its own event, so one
+  // dispatch per event reaches every mounted consumer exactly once.
   for (const event of PERSONAL_STORE_EVENTS) {
     target.dispatchEvent(new Event(event));
   }

@@ -3,6 +3,7 @@ import { isNativeApp, saveBackupFile } from "./native";
 import { getMovieFavorites, replaceMovieFavorites } from "./movie-favorites";
 import { getTrackedMovies } from "./movie-track";
 import { STORAGE_KEYS } from "./storage-keys";
+import { notifyEpisodeTrackingChanged } from "./episode-tracking";
 
 export interface BackupData {
   version: number;
@@ -70,7 +71,7 @@ export function importBackup(jsonText: string): { ok: boolean; error?: string } 
     localStorage.setItem(STORAGE_KEYS.movieTrack, JSON.stringify(data.trackedMovies));
     if (data.episodeTracking) {
       localStorage.setItem(EPISODE_KEY, JSON.stringify(data.episodeTracking));
-      window.dispatchEvent(new Event("sr-episode-tracking-changed"));
+      notifyEpisodeTrackingChanged();
     }
     window.dispatchEvent(new Event("sr-favorites-changed"));
     window.dispatchEvent(new Event("sr-movie-track-changed"));
