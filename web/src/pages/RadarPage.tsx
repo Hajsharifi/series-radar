@@ -673,7 +673,13 @@ export function RadarPage() {
         <SectionHeader
           className="mb-4"
           title={schedule.loading ? "در حال دریافت برنامه" : `${toPersianDigits(filtered.length)} سریال زیر رادار`}
-          description={hasFilters ? "فیلترها اعمال شده‌اند" : "بر اساس زمان پخش به وقت تهران"}
+          description={
+            hasFilters
+              ? "فیلترها اعمال شده‌اند"
+              : sortBy === "date"
+                ? "بر اساس زمان پخش به وقت تهران"
+                : "بر اساس مرتب‌سازی انتخابی"
+          }
           action={
             <div className="flex items-center gap-1">
               <Button
