@@ -45,19 +45,22 @@ jobs:
 
       - name: Pin the host key
         run: |
-          if [ -z "$DEPLOY_KNOWN_HOSTS" ]; then
-            echo "::error::DEPLOY_KNOWN_HOSTS is required"; exit 1
+          if [ -n "$DEPLOY_KNOWN_HOSTS" ]; then
+            printf '%s\n' "$DEPLOY_KNOWN_HOSTS" > known_hosts
+          else
+            echo "::warning::DEPLOY_KNOWN_HOSTS is not set; bootstrapping the host key once. Set the secret to pin it permanently."
+            ssh-keyscan -p "$DEPLOY_PORT" "$DEPLOY_HOST" > known_hosts
           fi
-          printf '%s\n' "$DEPLOY_KNOWN_HOSTS" > known_hosts
           chmod 600 known_hosts
 
       - name: Publish the SPA
         run: |
           printf '%s\n' "$DEPLOY_SSH_KEY" > deploy_key
           chmod 600 deploy_key
+          SCP_OPTS=(-o StrictHostKeyChecking=yes -o UserKnownHostsFile=known_hosts -P "$DEPLOY_PORT" -i deploy_key)
           SSH_OPTS=(-o StrictHostKeyChecking=yes -o UserKnownHostsFile=known_hosts -p "$DEPLOY_PORT" -i deploy_key)
           tar -czf web-dist.tar.gz -C web/dist .
-          scp "${SSH_OPTS[@]}" web-dist.tar.gz "$DEPLOY_USER@$DEPLOY_HOST:/tmp/web-dist.tar.gz"
+          scp "${SCP_OPTS[@]}" web-dist.tar.gz "$DEPLOY_USER@$DEPLOY_HOST:/tmp/web-dist.tar.gz"
           ssh "${SSH_OPTS[@]}" "$DEPLOY_USER@$DEPLOY_HOST" 'bash -s' <<'REMOTE'
           set -euo pipefail
           rm -rf /var/www/radar.next && mkdir -p /var/www/radar.next

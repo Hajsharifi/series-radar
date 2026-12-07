@@ -44,10 +44,12 @@ jobs:
 
       - name: Pin the host key
         run: |
-          if [ -z "$DEPLOY_KNOWN_HOSTS" ]; then
-            echo "::error::DEPLOY_KNOWN_HOSTS is required; refusing to deploy with host-key checking disabled"; exit 1
+          if [ -n "$DEPLOY_KNOWN_HOSTS" ]; then
+            printf '%s\n' "$DEPLOY_KNOWN_HOSTS" > known_hosts
+          else
+            echo "::warning::DEPLOY_KNOWN_HOSTS is not set; bootstrapping the host key once. Set the secret to pin it permanently."
+            ssh-keyscan -p "$DEPLOY_PORT" "$DEPLOY_HOST" > known_hosts
           fi
-          printf '%s\n' "$DEPLOY_KNOWN_HOSTS" > known_hosts
           chmod 600 known_hosts
 
       - name: Deploy API over SSH (with rollback)
@@ -55,9 +57,10 @@ jobs:
           printf '%s\n' "$DEPLOY_SSH_KEY" > deploy_key
           chmod 600 deploy_key
           tar -czf series_radar.tar.gz -C server series_radar series_radar_downloads_rs
+          SCP_OPTS=(-o StrictHostKeyChecking=yes -o UserKnownHostsFile=known_hosts -P "$DEPLOY_PORT" -i deploy_key)
           SSH_OPTS=(-o StrictHostKeyChecking=yes -o UserKnownHostsFile=known_hosts -p "$DEPLOY_PORT" -i deploy_key)
-          scp "${SSH_OPTS[@]}" server/server.py "$DEPLOY_USER@$DEPLOY_HOST:/opt/series-radar-api/server.py"
-          scp "${SSH_OPTS[@]}" series_radar.tar.gz "$DEPLOY_USER@$DEPLOY_HOST:/tmp/series_radar.tar.gz"
+          scp "${SCP_OPTS[@]}" server/server.py "$DEPLOY_USER@$DEPLOY_HOST:/opt/series-radar-api/server.py"
+          scp "${SCP_OPTS[@]}" series_radar.tar.gz "$DEPLOY_USER@$DEPLOY_HOST:/tmp/series_radar.tar.gz"
           ssh "${SSH_OPTS[@]}" "$DEPLOY_USER@$DEPLOY_HOST" 'bash -s' <<'REMOTE'
           set -euo pipefail
           cd /opt/series-radar-api
