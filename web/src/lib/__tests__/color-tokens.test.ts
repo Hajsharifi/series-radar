@@ -48,10 +48,11 @@ describe("tailwind colour tokens", () => {
   it("fails when a class uses a token that is not declared", () => {
     const declared = declaredColorTokens(css);
     // Written piecewise so the guard never scans its own literals as classes.
-    const missing = ["text", "ink-200"].join("-");
-    const present = ["text", "ink-300"].join("-");
+    // A future ink shade is welcome, but only once it is declared.
+    const missing = ["text", "ink-250"].join("-");
+    const present = ["text", "ink-200"].join("-");
     expect(findUndeclaredColorTokens("x.tsx", `className="${missing}"`, declared).map((f) => f.token)).toEqual([
-      "ink-200",
+      "ink-250",
     ]);
     expect(findUndeclaredColorTokens("x.tsx", `className="${present}"`, declared)).toEqual([]);
     // A Tailwind default is not our responsibility.

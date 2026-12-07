@@ -11,14 +11,22 @@
   --color-copy: #eef2f7;
   --color-muted: #b6c0cf;
 
+  /* Ink scale: 100 is the brightest ink, 950 the darkest surface. Every shade
+     is a text/surface colour only — the guard in
+     src/lib/__tests__/color-tokens.test.ts fails the build when a colour
+     utility in src has no matching --color-* token here. Each declared ink
+     shade must clear WCAG AA (4.5:1) on canvas, panel and panel-raised. */
   --color-ink-950: #080c12;
   --color-ink-900: #0c121a;
   --color-ink-850: #121a24;
   --color-ink-800: #172230;
   --color-ink-700: #223040;
   --color-ink-600: #2d3d50;
+  --color-ink-500: #8b98ab;
   --color-ink-400: #93a0b4;
   --color-ink-300: #b8c3d4;
+  --color-ink-200: #d5dee9;
+  --color-ink-100: #e8eef6;
 
   --color-brand: #f3b64b;
   --color-amber-glow: #f3b64b;
