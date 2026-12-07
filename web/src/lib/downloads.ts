@@ -1,5 +1,6 @@
 import { apiUrl } from "./api";
 import { cachedFetchJson } from "./offline";
+import { STORAGE_KEYS } from "./storage-keys";
 
 /** Stable keys are the only thing the client sends to the download API. */
 export function movieDownloadKey(movieId: number): string {
@@ -202,7 +203,7 @@ export function hasGoodQuality(payload: DownloadPayload | undefined): boolean {
 // "New link" markers. Native notifications are de-duplicated independently.
 // ---------------------------------------------------------------------------
 
-const SEEN_KEY = "sr:downloads:seen:v1";
+const SEEN_KEY = STORAGE_KEYS.downloadsSeen;
 const MAX_SEEN_KEYS = 200;
 
 interface SeenEntry {

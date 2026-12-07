@@ -1,6 +1,7 @@
 import type { MovieFavorite } from "../types";
+import { STORAGE_KEYS } from "./storage-keys";
 
-const STORAGE_KEY = "sr:movie-favorites:v1";
+const STORAGE_KEY = STORAGE_KEYS.movieFavorites;
 const EVENT = "sr-movie-favorites-changed";
 
 function normalize(item: Partial<MovieFavorite> & { movieId: number }): MovieFavorite {

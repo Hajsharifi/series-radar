@@ -2,6 +2,7 @@ import type { Movie, MovieTab } from "../types";
 import { cachedFetchJson } from "./offline";
 import { API_BASE } from "./api";
 import MOVIE_SEED from "./movies-seed.json";
+import { STORAGE_KEYS } from "./storage-keys";
 
 /**
  * Movies come from the Series Radar API (a small server that proxies TMDB and
@@ -10,7 +11,7 @@ import MOVIE_SEED from "./movies-seed.json";
  */
 export const MOVIE_API = API_BASE;
 
-const CACHE_PREFIX = "sr:movies:v2:";
+const CACHE_PREFIX = STORAGE_KEYS.moviesPrefix;
 const LIST_TTL_MS = 30 * 60 * 1000;
 const DETAIL_TTL_MS = 12 * 60 * 60 * 1000;
 

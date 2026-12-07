@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useState } from "react";
+import { STORAGE_KEYS } from "../lib/storage-keys";
 
-const STORAGE_KEY = "sr:episode-tracking:v2";
-const LEGACY_KEY = "sr:episode-tracking:v1";
+const STORAGE_KEY = STORAGE_KEYS.episodeTracking;
+const LEGACY_KEY = STORAGE_KEYS.episodeTrackingLegacy;
 
 /** TVMaze and TMDB show ids can collide, so watched episodes are namespaced. */
 export type TrackSource = "tmdb";

@@ -1,6 +1,7 @@
 import { useState } from "react";
+import { STORAGE_KEYS } from "./storage-keys";
 
-const KEY = "sr:search-history:v1";
+const KEY = STORAGE_KEYS.searchHistory;
 const MAX = 8;
 
 export function getSearchHistory(): string[] {

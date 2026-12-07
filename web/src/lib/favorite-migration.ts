@@ -1,10 +1,11 @@
 import { cachedFetchJson } from "./offline";
 import { API_BASE } from "./api";
 import { getFavorites, replaceFavorites, type StoredFavorite } from "./favorites";
+import { STORAGE_KEYS } from "./storage-keys";
 
-const MARKER_KEY = "sr:favorites:migrated-to-tmdb:v2";
-const LEGACY_MARKER_KEY = "sr:favorites:migrated-to-tmdb:v1";
-const LEGACY_STORAGE_KEY = "sr:favorites:v1";
+const MARKER_KEY = STORAGE_KEYS.favoritesMigration;
+const LEGACY_MARKER_KEY = STORAGE_KEYS.favoritesMigrationLegacy;
+const LEGACY_STORAGE_KEY = STORAGE_KEYS.favoritesLegacy;
 const TVMAZE_API = "https://api.tvmaze.com";
 
 interface TvmazeShow {

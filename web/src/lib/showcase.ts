@@ -1,5 +1,6 @@
 import { API_BASE } from "./api";
 import { cachedFetchJson } from "./offline";
+import { STORAGE_KEYS } from "./storage-keys";
 
 export interface ShowcaseItem {
   posterUrl: string;
@@ -17,7 +18,7 @@ export async function fetchShowcase(force = false): Promise<ShowcaseItem[]> {
 
 export function cachedShowcase(): ShowcaseItem[] | null {
   try {
-    const raw = localStorage.getItem("sr:net:v1:" + API_BASE + "/api/showcase");
+    const raw = localStorage.getItem(STORAGE_KEYS.networkPrefix + API_BASE + "/api/showcase");
     if (!raw) return null;
     const parsed = JSON.parse(raw) as { data?: { items?: ShowcaseItem[] } };
     return parsed?.data?.items ?? null;

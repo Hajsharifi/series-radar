@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from "react";
+import { STORAGE_KEYS } from "./storage-keys";
 
 /**
  * Network wrapper with an offline snapshot. We intentionally do NOT use a
@@ -7,7 +8,7 @@ import { useSyncExternalStore } from "react";
  * fails, with a visible "offline" banner and the snapshot timestamp.
  */
 
-const PREFIX = "sr:net:v1:";
+const PREFIX = STORAGE_KEYS.networkPrefix;
 const TIMEOUT_MS = 8000;
 const MAX_ENTRIES = 60;
 

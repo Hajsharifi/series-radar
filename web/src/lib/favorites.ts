@@ -1,7 +1,8 @@
 import { getSettings } from "./settings";
+import { STORAGE_KEYS } from "./storage-keys";
 
-const STORAGE_KEY = "sr:favorites:v2";
-const LEGACY_KEY = "sr:favorites:v1";
+const STORAGE_KEY = STORAGE_KEYS.favorites;
+const LEGACY_KEY = STORAGE_KEYS.favoritesLegacy;
 
 export type FavoriteSource = "tvmaze" | "tmdb";
 

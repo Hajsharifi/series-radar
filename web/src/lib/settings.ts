@@ -1,4 +1,5 @@
-const KEY = "sr:settings:v1";
+import { STORAGE_KEYS } from "./storage-keys";
+const KEY = STORAGE_KEYS.settings;
 
 export interface AppSettings {
   /** Lead time used for new favorites and for movie releases. */

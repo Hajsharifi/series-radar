@@ -1,7 +1,8 @@
 import { useSyncExternalStore } from "react";
 import { setSystemBarsColor } from "./native";
+import { STORAGE_KEYS } from "./storage-keys";
 
-const KEY = "sr:amoled:v1";
+const KEY = STORAGE_KEYS.amoled;
 
 let enabled = false;
 const listeners = new Set<() => void>();

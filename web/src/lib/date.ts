@@ -278,8 +278,20 @@ export function leadHoursLabel(hours: number): string {
   return `${toPersianDigits(hours)} ساعت قبل`;
 }
 
+/** Reminders are only delivered inside this Tehran window, so no alarm fires
+ * while the user is asleep. Exported so copy and behaviour stay in sync. */
+export const REMINDER_QUIET_START_HOUR = 8;
+export const REMINDER_QUIET_END_HOUR = 22;
+
+/** "۰۸:۰۰ تا ۲۲:۰۰" for the Settings copy, derived from the window above. */
+export function reminderWindowNote(): string {
+  const start = toPersianDigits(pad2(REMINDER_QUIET_START_HOUR));
+  const end = toPersianDigits(pad2(REMINDER_QUIET_END_HOUR));
+  return `${start}:۰۰ تا ${end}:۰۰`;
+}
+
 /** Reminder moment for an airtime with a custom lead. Night-time triggers are
- * moved to 08:00 (morning) or 22:00 (evening) so no alarm fires while asleep. */
+ * moved to the start of the delivery window (morning) or its end (evening). */
 export function reminderTimeMsWithLead(stamp?: string | null, leadHours = 24): number | null {
   if (!stamp) return null;
   const instant = new Date(stamp).getTime();
@@ -287,10 +299,10 @@ export function reminderTimeMsWithLead(stamp?: string | null, leadHours = 24): n
   let trigger = instant - Math.max(0, leadHours) * 3_600_000;
   const parts = tehranParts(new Date(trigger).toISOString());
   if (!parts) return null;
-  if (parts.hh < 8) {
-    trigger = tehranWallToEpoch(parts.y, parts.m, parts.d, 8, 0);
-  } else if (parts.hh >= 22) {
-    trigger = tehranWallToEpoch(parts.y, parts.m, parts.d, 22, 0);
+  if (parts.hh < REMINDER_QUIET_START_HOUR) {
+    trigger = tehranWallToEpoch(parts.y, parts.m, parts.d, REMINDER_QUIET_START_HOUR, 0);
+  } else if (parts.hh >= REMINDER_QUIET_END_HOUR) {
+    trigger = tehranWallToEpoch(parts.y, parts.m, parts.d, REMINDER_QUIET_END_HOUR, 0);
   }
   return trigger;
 }

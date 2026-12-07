@@ -2,8 +2,9 @@ import type { Show } from "../types";
 import { MOVIE_API } from "./movies";
 import { eventKindFromEpisode } from "./show-event";
 import { cachedFetchJson } from "./offline";
+import { STORAGE_KEYS } from "./storage-keys";
 
-const TMDB_TV_CACHE = "sr:tmdbtv:v5";
+const TMDB_TV_CACHE = STORAGE_KEYS.tmdbTv;
 const TMDB_TV_TTL = 24 * 60 * 60 * 1000;
 
 /** The API already normalizes TMDB fields into the Show shape. */

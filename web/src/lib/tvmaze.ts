@@ -7,10 +7,11 @@
  */
 import type { Show } from "../types";
 import { fetchTVSchedule } from "./tmdb-tv";
+import { STORAGE_KEYS } from "./storage-keys";
 
-const CACHE_KEY = "sr:schedule:v3";
+const CACHE_KEY = STORAGE_KEYS.schedule;
 const FULL_TTL_MS = 6 * 60 * 60 * 1000;
-const MINUTE_KEY = "sr:minute:v2";
+const MINUTE_KEY = STORAGE_KEYS.minute;
 
 export interface ScheduleSnapshot {
   items: Show[];
