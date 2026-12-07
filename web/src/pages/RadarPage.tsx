@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
-import { Link } from "react-router-dom";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Link, useSearchParams } from "react-router-dom";
 import { useFavorites } from "../hooks/useFavorites";
 import { useScheduleContext } from "../hooks/ScheduleContext";
 import {
@@ -18,9 +18,21 @@ import { usePullToRefresh } from "../hooks/usePullToRefresh";
 import { CATEGORY_LABEL, genreLabel } from "../lib/labels";
 
 import { favoriteKey } from "../lib/favorites";
-import { RADAR_DEFAULTS, countNonDefaultFilters } from "../lib/radar-filters";
+import { countNonDefaultFilters } from "../lib/radar-filters";
 import { radarGroupLimit, type RadarView } from "../lib/radar-group-limit";
-import { readUiState, writeUiState } from "../lib/ui-state";
+import {
+  RADAR_PARAM_KEYS,
+  RADAR_URL_DEFAULTS,
+  clearRadarParams,
+  isRadarDefault,
+  parseRadarParams,
+  readLocalRadarState,
+  serializeRadarParams,
+  writeLocalRadarState,
+  type RadarSort,
+  type RadarUrlState,
+} from "../lib/radar-url";
+import { shareView, type ShareResult } from "../lib/share";
 import {
   toPersianDigits,
   jalaliFromStamp,
@@ -34,7 +46,7 @@ import { MovieCard } from "../components/MovieCard";
 import { fetchBoxOffice } from "../lib/boxoffice";
 import { fetchShowcase, type ShowcaseItem } from "../lib/showcase";
 import { EmptyState, SkeletonCards } from "../components/StateViews";
-import { LayoutGrid, List, Radar, RefreshCw, Rows3, Search, SlidersHorizontal, X } from "lucide-react";
+import { LayoutGrid, List, Radar, RefreshCw, RotateCcw, Rows3, Search, Share2, SlidersHorizontal, X } from "lucide-react";
 import { Button, Chip, Input, SectionHeader } from "../components/ui";
 import { Poster } from "../components/Poster";
 
@@ -46,7 +58,6 @@ const FILTERS: Array<{ key: ShowFilters["category"]; label: string }> = [
 
 const GENRES = ["Drama", "Comedy", "Crime", "Thriller", "Sci-Fi", "Fantasy", "Animation", "Documentary"];
 
-type RadarSort = "date" | "rating" | "popularity" | "alphabetical";
 const SORT_OPTIONS: Array<{ key: RadarSort; label: string }> = [
   { key: "date", label: "تاریخ پخش" },
   { key: "rating", label: "امتیاز" },
@@ -108,30 +119,87 @@ export function RadarPage() {
   const now = useNowTicker(60_000);
   const favorites = useFavorites();
   const favoriteKeys = useFavoriteKeys();
+  const [searchParams, setSearchParams] = useSearchParams();
+
+  // The URL wins when it carries radar state; otherwise the local mirror does.
+  const [initialRadar] = useState<RadarUrlState>(() =>
+    parseRadarParams(searchParams, readLocalRadarState()),
+  );
 
   const [search, setSearch] = useState("");
   const [filters, setFilters] = useState<ShowFilters>(() => ({
     search: "",
-    category: readUiState("radar.category.v2", RADAR_DEFAULTS.category),
-    onlyPopular: readUiState("radar.onlyPopular.v2", RADAR_DEFAULTS.onlyPopular),
+    category: initialRadar.category,
+    onlyPopular: initialRadar.onlyPopular,
   }));
-  const [genre, setGenre] = useState<string | null>(() => readUiState("radar.genre", null));
-  const [view, setView] = useState<RadarView>(() => readUiState("radar.view", "grid"));
-  const [hideUnscripted, setHideUnscripted] = useState<boolean>(() => readUiState("radar.hideUnscripted", true));
-  const [sortBy, setSortBy] = useState<RadarSort>(() => readUiState("radar.sortBy", "date"));
+  const [genre, setGenre] = useState<string | null>(initialRadar.genre);
+  const [view, setView] = useState<RadarView>(initialRadar.view);
+  const [hideUnscripted, setHideUnscripted] = useState<boolean>(initialRadar.hideUnscripted);
+  const [sortBy, setSortBy] = useState<RadarSort>(initialRadar.sort);
   const [filtersOpen, setFiltersOpen] = useState(false);
-  const [language, setLanguage] = useState<string>(() => readUiState("radar.language.v2", RADAR_DEFAULTS.language));
-  const [country, setCountry] = useState<string>(() => readUiState("radar.country.v2", RADAR_DEFAULTS.country));
+  const [language, setLanguage] = useState<string>(initialRadar.language);
+  const [country, setCountry] = useState<string>(initialRadar.country);
   const [expandedGroups, setExpandedGroups] = useState<Set<string>>(new Set());
+  const [shareStatus, setShareStatus] = useState<ShareResult | "idle">("idle");
 
-  useEffect(() => writeUiState("radar.category.v2", filters.category), [filters.category]);
-  useEffect(() => writeUiState("radar.onlyPopular.v2", filters.onlyPopular), [filters.onlyPopular]);
-  useEffect(() => writeUiState("radar.genre", genre), [genre]);
-  useEffect(() => writeUiState("radar.view", view), [view]);
-  useEffect(() => writeUiState("radar.hideUnscripted", hideUnscripted), [hideUnscripted]);
-  useEffect(() => writeUiState("radar.sortBy", sortBy), [sortBy]);
-  useEffect(() => writeUiState("radar.language.v2", language), [language]);
-  useEffect(() => writeUiState("radar.country.v2", country), [country]);
+  const radarState = useMemo<RadarUrlState>(
+    () => ({
+      category: filters.category,
+      onlyPopular: filters.onlyPopular,
+      hideUnscripted,
+      language,
+      country,
+      genre,
+      sort: sortBy,
+      view,
+    }),
+    [filters.category, filters.onlyPopular, hideUnscripted, language, country, genre, sortBy, view],
+  );
+  const radarStateRef = useRef(radarState);
+  radarStateRef.current = radarState;
+
+  function applyRadarState(next: RadarUrlState) {
+    setFilters({ search: "", category: next.category, onlyPopular: next.onlyPopular });
+    setGenre(next.genre);
+    setView(next.view);
+    setHideUnscripted(next.hideUnscripted);
+    setSortBy(next.sort);
+    setLanguage(next.language);
+    setCountry(next.country);
+    writeLocalRadarState(next);
+  }
+
+  // Mirror the current view locally so a cold start with no URL params keeps
+  // the user's last choices.
+  useEffect(() => {
+    writeLocalRadarState(radarState);
+  }, [radarState]);
+
+  // Keep the URL in step with the view. Unrelated query params are preserved.
+  useEffect(() => {
+    setSearchParams(
+      (prev) => {
+        const next = clearRadarParams(prev);
+        serializeRadarParams(radarState).forEach((value, key) => next.set(key, value));
+        return next;
+      },
+      { replace: true },
+    );
+  }, [radarState, setSearchParams]);
+
+  // Browser/app back and forward change the URL; adopt that view. This effect
+  // only reacts to URL changes, so it cannot fight the state → URL effect.
+  useEffect(() => {
+    const incoming = new URLSearchParams();
+    for (const key of RADAR_PARAM_KEYS) {
+      const value = searchParams.get(key);
+      if (value !== null) incoming.set(key, value);
+    }
+    if (incoming.toString() === serializeRadarParams(radarStateRef.current).toString()) return;
+    applyRadarState(parseRadarParams(searchParams, readLocalRadarState()));
+    // applyRadarState is stable enough for this URL-driven effect.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [searchParams]);
 
   usePullToRefresh(() => schedule.refresh(), { threshold: 80 });
 
@@ -183,18 +251,46 @@ export function RadarPage() {
     country,
   });
   const hasFilters = activeFilterCount > 0;
+  const hasNonDefaultRadarState = !isRadarDefault(radarState);
 
+  const shareStatusLabel =
+    shareStatus === "copied"
+      ? "لینک کپی شد"
+      : shareStatus === "shared"
+        ? "نما به اشتراک گذاشته شد"
+        : shareStatus === "failed"
+          ? "اشتراک‌گذاری ممکن نشد"
+          : "";
+
+  // Reset clears every radar param — the six filters, sort and view — and
+  // writes the defaults to the local mirror in the same action, so a cleared
+  // filter cannot come back on unmount.
   function clearFilters() {
     setSearch("");
-    setGenre(RADAR_DEFAULTS.genre);
-    setHideUnscripted(RADAR_DEFAULTS.hideUnscripted);
-    setLanguage(RADAR_DEFAULTS.language);
-    setCountry(RADAR_DEFAULTS.country);
+    writeLocalRadarState(RADAR_URL_DEFAULTS);
     setFilters({
       search: "",
-      category: RADAR_DEFAULTS.category,
-      onlyPopular: RADAR_DEFAULTS.onlyPopular,
+      category: RADAR_URL_DEFAULTS.category,
+      onlyPopular: RADAR_URL_DEFAULTS.onlyPopular,
     });
+    setGenre(RADAR_URL_DEFAULTS.genre);
+    setView(RADAR_URL_DEFAULTS.view);
+    setHideUnscripted(RADAR_URL_DEFAULTS.hideUnscripted);
+    setSortBy(RADAR_URL_DEFAULTS.sort);
+    setLanguage(RADAR_URL_DEFAULTS.language);
+    setCountry(RADAR_URL_DEFAULTS.country);
+    setSearchParams(clearRadarParams(searchParams), { replace: true });
+  }
+
+  async function handleShare() {
+    const base = window.location.href.split("#")[0];
+    const query = serializeRadarParams(radarState).toString();
+    const url = `${base}#/${query ? `?${query}` : ""}`;
+    const result = await shareView(url, "رادار سریال‌ها");
+    setShareStatus(result);
+    if (result === "shared" || result === "copied") {
+      window.setTimeout(() => setShareStatus("idle"), 2200);
+    }
   }
 
   // Live TV hooks
@@ -360,6 +456,24 @@ export function RadarPage() {
               </span>
             )}
           </Button>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          {hasNonDefaultRadarState && (
+            <Button variant="ghost" size="sm" onClick={clearFilters}>
+              <RotateCcw className="h-3.5 w-3.5" strokeWidth={1.8} />
+              بازنشانی فیلترها
+            </Button>
+          )}
+          <Button variant="ghost" size="sm" onClick={() => { void handleShare(); }}>
+            <Share2 className="h-3.5 w-3.5" strokeWidth={1.8} />
+            اشتراک نما
+          </Button>
+          {shareStatusLabel && (
+            <span role="status" aria-live="polite" className="text-caption text-muted">
+              {shareStatusLabel}
+            </span>
+          )}
         </div>
 
         {filtersOpen && (

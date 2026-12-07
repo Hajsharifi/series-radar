@@ -1,11 +1,13 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   RADAR_URL_DEFAULTS,
   clearRadarParams,
   hasRadarParams,
   isRadarDefault,
   parseRadarParams,
+  readLocalRadarState,
   serializeRadarParams,
+  writeLocalRadarState,
   type RadarUrlState,
 } from "../radar-url";
 
@@ -90,4 +92,23 @@ describe("radar URL state", () => {
     expect(hasRadarParams(new URLSearchParams("view=list"))).toBe(true);
     expect(hasRadarParams(new URLSearchParams("utm_source=x"))).toBe(false);
   });
+
+  it("writes the local mirror to defaults so a reset cannot resurrect", () => {
+    const data = new Map<string, string>();
+    vi.stubGlobal("sessionStorage", {
+      getItem: (key: string) => data.get(key) ?? null,
+      setItem: (key: string, value: string) => data.set(key, String(value)),
+      removeItem: (key: string) => data.delete(key),
+    });
+
+    writeLocalRadarState(LOCAL);
+    expect(readLocalRadarState()).toEqual(LOCAL);
+
+    writeLocalRadarState(RADAR_URL_DEFAULTS);
+    expect(readLocalRadarState()).toEqual(RADAR_URL_DEFAULTS);
+  });
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
 });
