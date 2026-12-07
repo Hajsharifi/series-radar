@@ -10,8 +10,8 @@ android {
         applicationId = "com.serieradar.app"
         minSdk = 24
         targetSdk = 34
-        versionCode = 74
-        versionName = "1.16.26"
+        versionCode = 75
+        versionName = "1.17.0"
     }
 
     signingConfigs {
@@ -30,12 +30,12 @@ android {
                 keyAlias = alias
                 keyPassword = keyPass
             } else {
-                // Fallback for local development only. CI and release builds MUST
-                // provide the env/properties above (private release key).
-                storeFile = file("debug.keystore")
-                storePassword = "android"
-                keyAlias = "androiddebugkey"
-                keyPassword = "android"
+                // Fail closed: a release signed with the public debug key is a
+                // forgeable update, so a missing secret must stop the build.
+                throw GradleException(
+                    "Release signing secrets are required (SERIES_RADAR_KEYSTORE, " +
+                        "SERIES_RADAR_KEYSTORE_PASSWORD, SERIES_RADAR_KEY_ALIAS, SERIES_RADAR_KEY_PASSWORD)."
+                )
             }
         }
     }

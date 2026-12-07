@@ -1,0 +1,70 @@
+name: Deploy Web
+
+on:
+  push:
+    branches: [master]
+    paths:
+      - 'web/**'
+      - '.github/workflows/deploy-web.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-web-production
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment: production
+    env:
+      DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+      DEPLOY_KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+      DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
+      DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+      DEPLOY_PORT: ${{ secrets.DEPLOY_PORT }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: Test and build
+        working-directory: ./web
+        run: |
+          npm ci
+          npm test
+          npm run lint
+          npm run typecheck
+          npm run build
+
+      - name: Pin the host key
+        run: |
+          if [ -z "$DEPLOY_KNOWN_HOSTS" ]; then
+            echo "::error::DEPLOY_KNOWN_HOSTS is required"; exit 1
+          fi
+          printf '%s\n' "$DEPLOY_KNOWN_HOSTS" > known_hosts
+          chmod 600 known_hosts
+
+      - name: Publish the SPA
+        run: |
+          printf '%s\n' "$DEPLOY_SSH_KEY" > deploy_key
+          chmod 600 deploy_key
+          SSH_OPTS=(-o StrictHostKeyChecking=yes -o UserKnownHostsFile=known_hosts -p "$DEPLOY_PORT" -i deploy_key)
+          tar -czf web-dist.tar.gz -C web/dist .
+          scp "${SSH_OPTS[@]}" web-dist.tar.gz "$DEPLOY_USER@$DEPLOY_HOST:/tmp/web-dist.tar.gz"
+          ssh "${SSH_OPTS[@]}" "$DEPLOY_USER@$DEPLOY_HOST" 'bash -s' <<'REMOTE'
+          set -euo pipefail
+          rm -rf /var/www/radar.next && mkdir -p /var/www/radar.next
+          tar -xzf /tmp/web-dist.tar.gz -C /var/www/radar.next
+          rm -f /tmp/web-dist.tar.gz
+          # Atomic swap so a half-copied build is never served.
+          rm -rf /var/www/radar.prev
+          if [ -d /var/www/radar ]; then mv /var/www/radar /var/www/radar.prev; fi
+          mv /var/www/radar.next /var/www/radar
+          REMOTE

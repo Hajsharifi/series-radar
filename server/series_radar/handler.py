@@ -31,7 +31,7 @@ from .catalog import (
     upcoming,
 )
 from .config import PORT, TMDB, TMDB_HEADERS, TMDB_TOKEN
-from .config import ALLOWED_ORIGINS, METRICS_TOKEN
+from .config import ALLOWED_ORIGINS, METRICS_TOKEN, VERSION
 from .downloads import MAX_KEYS, match_downloads
 from .http import localized_collection, tmdb_get
 from .metrics import inc_error, inc_request, observe_latency, snapshot
@@ -51,7 +51,7 @@ from .tmdb import (
 
 
 class Handler(BaseHTTPRequestHandler):
-    server_version = "SeriesRadarAPI/1.0"
+    server_version = "SeriesRadarAPI/" + VERSION
 
     def _send_cors_headers(self):
         origin = self.headers.get("Origin")

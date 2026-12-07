@@ -66,22 +66,31 @@ public class WidgetProvider extends AppWidgetProvider {
                     String title = item.optString("title", "—");
                     String subtitle = item.optString("subtitle", "—");
                     String type = item.optString("type", "movie");
-                    String posterUrl = item.optString("posterUrl", null);
+                    // RemoteViews cannot fetch network images; hide the slot
+                    // instead of shipping an empty dark rectangle.
+                    itemView.setViewVisibility(R.id.widget_item_poster, android.view.View.GONE);
 
                     itemView.setTextViewText(R.id.widget_item_title, title);
                     itemView.setTextViewText(R.id.widget_item_subtitle, subtitle);
                     itemView.setImageViewResource(R.id.widget_item_type_icon,
                             "series".equals(type) ? R.drawable.ic_tv : R.drawable.ic_movie);
 
-                    // Poster loading would require a service; for now use placeholder
-                    // In production, use a RemoteViewsService with ImageView.setImageViewBitmap
+                    Intent row = new Intent(context, MainActivity.class);
+                    int rowId = item.optInt("id", 0);
+                    String rowType = item.optString("type", "movie");
+                    row.putExtra("route", rowId > 0 ? "/" + ("series".equals(rowType) ? "tv" : "movie") + "/" + rowId : "/calendar");
+                    row.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+                    int requestCode = 1000 + i;
+                    itemView.setOnClickPendingIntent(R.id.widget_item_root, PendingIntent.getActivity(
+                            context, requestCode, row,
+                            PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE));
 
                     views.addView(R.id.widget_list, itemView);
                 }
             }
 
             // Update timestamp
-            String updatedText = "به‌روزرسانی: " + (updatedAt > 0
+            String updatedText = "آخرین داده: " + (updatedAt > 0
                     ? new SimpleDateFormat("HH:mm", Locale.getDefault()).format(new Date(updatedAt))
                     : "—");
             views.setTextViewText(R.id.widget_updated, updatedText);

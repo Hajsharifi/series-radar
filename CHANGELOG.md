@@ -2,6 +2,11 @@
 
 All notable changes to Series Radar are documented here.
 
+## [v1.17.0] - unreleased
+
+- نسخهٔ محصول: رادار من، پیشنهاد محلی، آفلاین واقعی، اشتراک‌گذاری نما و سخت‌سازی انتشار.
+- نسخهٔ قبلی: v1.16.28
+
 ## [Unreleased]
 
 - رفع ۵۰۰ در `/api/movies/discover` (import گم‌شدهٔ `enrich_with_omdb`) + ۲۵ تست HTTP handler

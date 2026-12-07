@@ -3,7 +3,18 @@
 import datetime as dt
 import os
 
+def _product_version() -> str:
+    try:
+        import json
+        from pathlib import Path
+        data = json.loads((Path(__file__).resolve().parents[2] / "version.json").read_text())
+        return str(data.get("version", "0.0.0"))
+    except Exception:
+        return os.environ.get("SERIES_RADAR_VERSION", "0.0.0")
+
+
 PORT = int(os.environ.get("SERIES_RADAR_PORT", "8090"))
+VERSION = _product_version()
 BASE_DIR = os.environ.get("SERIES_RADAR_HOME", "/opt/series-radar-api")
 CACHE_DIR = os.environ.get("SERIES_RADAR_CACHE", os.path.join(BASE_DIR, "cache"))
 TEHRAN_TZ = dt.timezone(dt.timedelta(hours=3, minutes=30))
