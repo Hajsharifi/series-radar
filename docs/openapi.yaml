@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: Series Radar API
-  version: 1.17.2
+  version: 1.17.3
   description: |
     TMDB-backed API for Series Radar (series and movies). All endpoints return JSON.
     Base URL: https://radar.hajsharifi.online:8443
