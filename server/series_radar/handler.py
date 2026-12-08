@@ -30,7 +30,7 @@ from .catalog import (
     search_multi,
     upcoming,
 )
-from .config import PORT, TMDB, TMDB_HEADERS, TMDB_TOKEN
+from .config import PORT, TMDB, TMDB_HEADERS, TMDB_TOKEN, UA
 from .config import ALLOWED_ORIGINS, METRICS_TOKEN, VERSION
 from .downloads import MAX_KEYS, match_downloads
 from .http import localized_collection, tmdb_get
@@ -72,6 +72,15 @@ class Handler(BaseHTTPRequestHandler):
         # sets X-Forwarded-For, so a proxied public request is refused.
         return not self.headers.get("X-Forwarded-For")
 
+    def send_bytes(self, body, content_type, status=200, cache_seconds=86400):
+        self.send_response(status)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Cache-Control", "public, max-age=%d" % cache_seconds)
+        self.send_header("Content-Length", str(len(body)))
+        self._send_cors_headers()
+        self.end_headers()
+        self.wfile.write(body)
+
     def send_json(self, payload, status=200):
         body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
         self.send_response(status)
@@ -98,6 +107,26 @@ class Handler(BaseHTTPRequestHandler):
         _started = time.time()
         inc_request(path)
         try:
+            if path == "/api/image":
+                # Poster proxy: TMDB's image CDN is blocked in some regions,
+                # so the app loads every poster from its own origin instead.
+                image_path = (query.get("path") or [""])[0]
+                size = (query.get("size") or ["w500"])[0]
+                if size not in {"w92", "w154", "w185", "w342", "w500", "w780", "original"}:
+                    size = "w500"
+                if not re.fullmatch(r"/[A-Za-z0-9._-]+\.(jpg|jpeg|png|webp)", image_path):
+                    return self.send_json({"error": "bad image path"}, 400)
+                url = "https://image.tmdb.org/t/p/%s%s" % (size, image_path)
+                try:
+                    request = urllib.request.Request(url, headers={"User-Agent": UA})
+                    with urllib.request.urlopen(request, timeout=15) as response:
+                        body = response.read()
+                        content_type = response.headers.get("Content-Type", "image/jpeg")
+                    return self.send_bytes(body, content_type)
+                except urllib.error.HTTPError as error:
+                    return self.send_json({"error": "image upstream HTTP %s" % error.code}, 502)
+                except Exception:
+                    return self.send_json({"error": "image unavailable"}, 502)
             if path == "/api/showcase":
                 try:
                     items = fetch_showcase(force)

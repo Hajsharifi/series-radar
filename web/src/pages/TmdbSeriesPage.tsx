@@ -11,6 +11,7 @@ import { Poster } from "../components/Poster";
 import { CreditsSection } from "../components/CreditsSection";
 import { DownloadPanel } from "../components/DownloadPanel";
 import { seriesDownloadKey } from "../lib/downloads";
+import { posterProxyUrl } from "../lib/poster";
 import type { CastMember } from "../types";
 import { API_BASE } from "../lib/api";
 import { Star } from "lucide-react";
@@ -79,7 +80,7 @@ interface TmdbSeries {
 }
 
 function backdrop(path?: string | null): string | null {
-  return path ? `https://image.tmdb.org/t/p/w780${path}` : null;
+  return path ? posterProxyUrl(path, "w780") : null;
 }
 
 function formatDay(value?: string | null) {

@@ -8,6 +8,7 @@ import { Star, UserRound } from "lucide-react";
 import { cachedFetchJson } from "../lib/offline";
 import { API_BASE } from "../lib/api";
 import { jalaliFromDay, toPersianDigits } from "../lib/date";
+import { posterProxyUrl } from "../lib/poster";
 import type { PersonCredit, PersonDetail } from "../types";
 
 function creditDate(day?: string | null): string {
@@ -116,7 +117,7 @@ export default function PersonPage() {
         <div className="flex flex-col gap-4 p-4 sm:flex-row">
           <div className="mx-auto h-32 w-24 shrink-0 overflow-hidden rounded-card bg-white/5 sm:mx-0">
             {person.profilePath ? (
-              <img src={`https://image.tmdb.org/t/p/w300${person.profilePath}`} alt={person.name} className="h-full w-full object-cover" />
+              <img src={posterProxyUrl(person.profilePath, "w300")} alt={person.name} className="h-full w-full object-cover" />
             ) : (
               <div className="grid h-full w-full place-items-center text-2xl font-black text-white/40">
                 {person.name.slice(0, 2)}

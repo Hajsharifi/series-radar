@@ -15,6 +15,8 @@ export interface MyRadarRow {
   watched: number;
   /** ISO day when the next event is known, for the .ics export. */
   day?: string;
+  /** TMDB poster path, when the title is in the live catalog. */
+  poster?: string | null;
 }
 
 interface FavoriteLike {
@@ -91,6 +93,7 @@ export function buildMyRadarRows(input: MyRadarInput): MyRadarRow[] {
       path: `/tv/${favorite.showId}`,
       watched,
       day: show?.nextEpisode?.airdate ?? undefined,
+      poster: show?.posterPath ?? null,
     });
   }
 
@@ -113,6 +116,7 @@ export function buildMyRadarRows(input: MyRadarInput): MyRadarRow[] {
       path: `/movie/${movieId}`,
       watched: 0,
       day: movie?.digitalDate ?? movie?.theatricalDate ?? movie?.releaseDate ?? undefined,
+      poster: movie?.posterPath ?? null,
     });
   }
 

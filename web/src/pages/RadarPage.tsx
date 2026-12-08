@@ -632,6 +632,9 @@ export function RadarPage() {
                 key={`${show.source ?? "tmdb"}:${show.id}`}
                 className="flex flex-wrap items-center gap-3 rounded-card border border-edge/10 bg-panel/70 p-3"
               >
+                <Link to={`/tv/${show.id}`} className="sr-no-tap shrink-0">
+                  <Poster show={show} className="h-[54px] w-[38px]" rounded="rounded-lg" />
+                </Link>
                 <Link to={`/tv/${show.id}`} className="min-w-0 flex-1 truncate text-copy hover:text-brand">
                   {show.title}
                 </Link>

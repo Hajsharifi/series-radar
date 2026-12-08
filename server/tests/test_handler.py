@@ -290,6 +290,12 @@ def test_metrics_refuses_a_proxied_request_without_a_token(api):
         raise AssertionError("metrics must not be anonymously readable through the proxy")
 
 
+def test_image_proxy_rejects_a_non_tmdb_path(api):
+    status, data = _get(api, "/api/image?path=https://evil.example/x.jpg")
+    assert status == 400
+    assert data.get("error") == "bad image path"
+
+
 def test_downloads_match(api):
     status, data = _get(api, "/api/downloads/match?keys=movie:1")
     assert status == 200

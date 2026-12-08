@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode, memo, type MemoExoticComponent } from "react";
-import { posterFallbackLabel, posterGradient, posterUrl } from "../lib/poster";
+import { posterFallbackLabel, posterGradient, posterProxyUrl, posterUrl } from "../lib/poster";
 import type { Show } from "../types";
 
 interface PosterProps {
@@ -16,7 +16,7 @@ function PosterInner({ show, className = "", rounded = "rounded-card" }: PosterP
   // Responsive srcset for TMDB posters (2:3 aspect ratio) to cut payload and CLS.
   const srcSet =
     show.posterPath && !show.posterPath.startsWith("http")
-      ? `https://image.tmdb.org/t/p/w342${show.posterPath} 342w, https://image.tmdb.org/t/p/w500${show.posterPath} 500w`
+      ? `${posterProxyUrl(show.posterPath, "w342")} 342w, ${posterProxyUrl(show.posterPath, "w500")} 500w`
       : undefined;
 
   useEffect(() => {

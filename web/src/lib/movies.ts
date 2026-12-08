@@ -1,5 +1,6 @@
 import type { Movie, MovieTab } from "../types";
 import { cachedFetchJson } from "./offline";
+import { posterProxyUrl } from "./poster";
 import { API_BASE } from "./api";
 import MOVIE_SEED from "./movies-seed.json";
 import { STORAGE_KEYS } from "./storage-keys";
@@ -131,14 +132,14 @@ export function moviePosterUrl(movie: Movie, large = false): string | null {
   const value = movie.posterPath;
   if (!value) return null;
   if (value.startsWith("http://") || value.startsWith("https://")) return value;
-  return `https://image.tmdb.org/t/p/${large ? "w780" : "w500"}${value}`;
+  return posterProxyUrl(value, large ? "w780" : "w500");
 }
 
 export function movieBackdropUrl(movie: Movie): string | null {
   const value = movie.backdropPath;
   if (!value) return null;
   if (value.startsWith("http://") || value.startsWith("https://")) return value;
-  return `https://image.tmdb.org/t/p/w780${value}`;
+  return posterProxyUrl(value, "w780");
 }
 
 function readCache(key: string, ttl: number): ListPayload | null {

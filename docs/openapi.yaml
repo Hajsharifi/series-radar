@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: Series Radar API
-  version: 1.17.1
+  version: 1.17.2
   description: |
     TMDB-backed API for Series Radar (series and movies). All endpoints return JSON.
     Base URL: https://radar.hajsharifi.online:8443
@@ -336,6 +336,25 @@ paths:
               schema:
                 type: object
                 additionalProperties: true
+  /api/image:
+    get:
+      summary: Poster proxy (TMDB image CDN is blocked in some regions)
+      parameters:
+        - in: query
+          name: path
+          required: true
+          schema: { type: string }
+        - in: query
+          name: size
+          schema: { type: string, enum: [w92, w154, w185, w342, w500, w780, original] }
+      responses:
+        "200":
+          description: Image bytes
+          content:
+            image/jpeg:
+              schema: { type: string, format: binary }
+        "400":
+          description: Invalid path
 components:
   schemas:
     DownloadMatchItem:

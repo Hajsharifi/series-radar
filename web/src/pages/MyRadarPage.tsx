@@ -13,6 +13,7 @@ import { removeMovieFavorite } from "../lib/movie-favorites";
 import { removeFavorite } from "../lib/favorites";
 import { buildMyRadarRows, type MyRadarKind } from "../lib/my-radar";
 import { toPersianDigits } from "../lib/date";
+import { posterProxyUrl } from "../lib/poster";
 import { tehranTodayISO } from "../lib/movies";
 import { buildIcs, downloadTextFile, icsFilename } from "../lib/ics";
 import { downloadBackup } from "../lib/backup";
@@ -143,8 +144,17 @@ export default function MyRadarPage() {
               key={row.key}
               className="flex flex-wrap items-center gap-3 rounded-card border border-edge/10 bg-panel/70 p-3"
             >
-              <span className="grid h-9 w-9 place-items-center rounded-control bg-white/5 text-brand">
-                {row.kind === "series" ? <Tv className="h-4 w-4" /> : <Film className="h-4 w-4" />}
+              <span className="grid h-[60px] w-[42px] shrink-0 place-items-center overflow-hidden rounded-lg bg-white/5 text-brand">
+                {row.poster ? (
+                  <img
+                    src={posterProxyUrl(row.poster, "w185")}
+                    alt={row.title}
+                    loading="lazy"
+                    className="h-full w-full object-cover"
+                  />
+                ) : (
+                  row.kind === "series" ? <Tv className="h-4 w-4" /> : <Film className="h-4 w-4" />
+                )}
               </span>
               <div className="min-w-0 flex-1">
                 <Link to={row.path} className="block truncate text-copy hover:text-brand">

@@ -1,10 +1,16 @@
 import type { Show } from "../types";
+import { API_BASE } from "./api";
+
+/** Posters are proxied through our API: TMDB's CDN is blocked in Iran. */
+export function posterProxyUrl(path: string, size = "w500"): string {
+  return `${API_BASE}/api/image?size=${size}&path=${encodeURIComponent(path)}`;
+}
 
 export function posterUrl(show: Show, large = false): string | null {
   const value = large ? show.posterOriginal ?? show.posterPath : show.posterPath ?? show.posterOriginal;
   if (!value) return null;
   if (value.startsWith("http://") || value.startsWith("https://")) return value;
-  return `https://image.tmdb.org/t/p/${large ? "w780" : "w500"}${value}`;
+  return posterProxyUrl(value, large ? "w780" : "w500");
 }
 
 /** Simple deterministic fallback so a missing poster never shows a broken image. */
