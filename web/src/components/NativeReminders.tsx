@@ -336,7 +336,7 @@ export function NativeReminders() {
     }
 
     widgetItems.sort((a, b) => a.at - b.at);
-    updateWidgetData(widgetItems.slice(0, 3).map(({ at, ...item }) => item));
+    updateWidgetData(widgetItems.slice(0, 3).map(({ at: _at, ...item }) => item));
   }, [
     shows,
     favorites.items,

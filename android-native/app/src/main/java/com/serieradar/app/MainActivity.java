@@ -47,6 +47,10 @@ public class MainActivity extends Activity {
     private static final int NOTIFICATION_PERMISSION_REQUEST = 42;
     private static final String PREFS_NAME = "serieradar_prefs";
     private static final String KEY_PERMISSIONS_UPFRONT = "permissions_requested_upfront";
+    private static final String KEY_PENDING_DOWNLOAD = "pending_update_download_id";
+    private static final String KEY_PENDING_APK = "pending_update_apk";
+    private static final String KEY_PENDING_URL = "pending_update_url";
+    private static final String KEY_PENDING_VERSION = "pending_update_version";
 
     private WebView webView;
     private String pendingRoute = null;
@@ -72,6 +76,7 @@ public class MainActivity extends Activity {
         }
 
         pendingRoute = routeFrom(getIntent());
+        resumePendingUpdate();
 
         webView = new WebView(this);
         webView.setBackgroundColor(background);
@@ -341,6 +346,12 @@ public class MainActivity extends Activity {
     private void downloadApk(String url, String version) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
                 && !getPackageManager().canRequestPackageInstalls()) {
+            // Remember the request so returning from the settings screen
+            // resumes the download instead of asking the user to tap again.
+            getSharedPreferences(PREFS_NAME, MODE_PRIVATE).edit()
+                    .putString(KEY_PENDING_URL, url)
+                    .putString(KEY_PENDING_VERSION, version)
+                    .apply();
             try {
                 Intent intent = new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES);
                 intent.setData(Uri.parse("package:" + getPackageName()));
@@ -391,6 +402,12 @@ public class MainActivity extends Activity {
             DownloadManager manager = (DownloadManager) getSystemService(Context.DOWNLOAD_SERVICE);
             if (manager == null) return;
             pendingDownloadId = manager.enqueue(request);
+            getSharedPreferences(PREFS_NAME, MODE_PRIVATE).edit()
+                    .putLong(KEY_PENDING_DOWNLOAD, pendingDownloadId)
+                    .putString(KEY_PENDING_APK, target.getAbsolutePath())
+                    .remove(KEY_PENDING_URL)
+                    .remove(KEY_PENDING_VERSION)
+                    .apply();
 
             if (downloadReceiver != null) {
                 try { unregisterReceiver(downloadReceiver); } catch (Exception ignored) { }
@@ -401,23 +418,7 @@ public class MainActivity extends Activity {
                     if (pendingDownloadId < 0 || pendingApk == null) return;
                     long id = intent.getLongExtra(DownloadManager.EXTRA_DOWNLOAD_ID, -1L);
                     if (id != pendingDownloadId) return;
-                    try {
-                        Uri uri;
-                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-                            uri = FileProvider.getUriForFile(
-                                    getApplicationContext(),
-                                    "com.serieradar.app.fileprovider",
-                                    pendingApk);
-                        } else {
-                            uri = Uri.fromFile(pendingApk);
-                        }
-                        Intent install = new Intent(Intent.ACTION_VIEW);
-                        install.setDataAndType(uri, "application/vnd.android.package-archive");
-                        install.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
-                        startActivity(install);
-                    } catch (Exception ignored) {
-                        openExternalLink(url);
-                    }
+                    installApk(pendingApk, url);
                 }
             };
             if (Build.VERSION.SDK_INT >= 33) {
@@ -428,6 +429,63 @@ public class MainActivity extends Activity {
         } catch (Exception ignored) {
             openExternalLink(url);
         }
+    }
+
+    /** A completed download or a returning user must both reach the installer. */
+    private void resumePendingUpdate() {
+        SharedPreferences prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
+        String url = prefs.getString(KEY_PENDING_URL, null);
+        String version = prefs.getString(KEY_PENDING_VERSION, null);
+        if (url != null && version != null
+                && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
+                && getPackageManager().canRequestPackageInstalls()) {
+            prefs.edit().remove(KEY_PENDING_URL).remove(KEY_PENDING_VERSION).apply();
+            downloadApk(url, version);
+            return;
+        }
+        long id = prefs.getLong(KEY_PENDING_DOWNLOAD, -1L);
+        String path = prefs.getString(KEY_PENDING_APK, null);
+        if (id < 0 || path == null) return;
+        DownloadManager manager = (DownloadManager) getSystemService(Context.DOWNLOAD_SERVICE);
+        if (manager == null) return;
+        try (android.database.Cursor cursor = manager.query(
+                new DownloadManager.Query().setFilterById(id))) {
+            if (cursor == null || !cursor.moveToFirst()) return;
+            int status = cursor.getInt(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS));
+            if (status != DownloadManager.STATUS_SUCCESSFUL) return;
+            File apk = new File(path);
+            if (!apk.exists()) return;
+            installApk(apk, null);
+            prefs.edit().remove(KEY_PENDING_DOWNLOAD).remove(KEY_PENDING_APK).apply();
+        } catch (Exception ignored) {
+            /* keep the pending state for the next launch */
+        }
+    }
+
+    private void installApk(File apk, String fallbackUrl) {
+        try {
+            Uri uri;
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                uri = FileProvider.getUriForFile(
+                        getApplicationContext(),
+                        "com.serieradar.app.fileprovider",
+                        apk);
+            } else {
+                uri = Uri.fromFile(apk);
+            }
+            Intent install = new Intent(Intent.ACTION_VIEW);
+            install.setDataAndType(uri, "application/vnd.android.package-archive");
+            install.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
+            startActivity(install);
+        } catch (Exception ignored) {
+            if (fallbackUrl != null) openExternalLink(fallbackUrl);
+        }
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        resumePendingUpdate();
     }
 
     @Override

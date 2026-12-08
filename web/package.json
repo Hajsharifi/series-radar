@@ -1,13 +1,13 @@
 {
   "name": "web",
   "private": true,
-  "version": "1.17.0",
+  "version": "1.17.1",
   "type": "module",
   "scripts": {
     "dev": "vite",
     "prebuild": "python3 ../scripts/check-persian.py",
     "build": "tsc -b && vite build",
-    "lint": "oxlint",
+    "lint": "oxlint --max-warnings=25",
     "test": "vitest run",
     "test:watch": "vitest",
     "preview": "vite preview",

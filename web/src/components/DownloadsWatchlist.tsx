@@ -21,7 +21,7 @@ export function DownloadsWatchlist() {
   const episodes = useFavoriteEpisodes();
   const catalog = useMovieCatalog();
   const [removals, setRemovals] = useState(() => getMovieRemovals());
-  const [settingsVersion, setSettingsVersion] = useState(0);
+  const [, setSettingsVersion] = useState(0);
 
   useEffect(() => {
     const sync = () => setRemovals(getMovieRemovals());
@@ -59,7 +59,7 @@ export function DownloadsWatchlist() {
       start: settings.quietStart,
       end: settings.quietEnd,
     };
-  }, [settingsVersion]);
+  }, []);
 
   const items = useMemo(() => {
     type WatchEntry = {

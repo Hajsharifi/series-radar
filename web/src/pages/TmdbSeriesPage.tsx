@@ -131,7 +131,7 @@ export default function TmdbSeriesPage() {
   const episodes = episodesQuery.data?.episodes || [];
   const watched = useMemo(
     () => new Set(tracking.getWatched("tmdb", showId)),
-    [tracking.state, showId],
+    [tracking, showId],
   );
   const watchedCount = episodes.filter((episode) => watched.has(episode.id)).length;
   const nextUnwatched = useMemo(

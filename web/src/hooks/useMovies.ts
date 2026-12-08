@@ -202,7 +202,7 @@ export function useMovieCatalog(): MovieCatalog {
   const refresh = useCallback(() => {
     quality.refresh();
     upcoming.refresh();
-  }, [quality.refresh, upcoming.refresh]);
+  }, [quality, upcoming]);
 
   return {
     quality,

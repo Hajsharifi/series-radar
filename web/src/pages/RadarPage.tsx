@@ -214,7 +214,7 @@ export function RadarPage() {
       base = [...base].sort((a, b) => a.title.localeCompare(b.title, "fa"));
     }
     return base;
-  }, [schedule.shows, effectiveFilters, genre, hideUnscripted, language, country, now, sortBy]);
+  }, [schedule.shows, effectiveFilters, genre, hideUnscripted, language, country, sortBy]);
 
   const groups = useMemo(() => groupShows(filtered, now), [filtered, now]);
   const todayLabel = useMemo(() => jalaliFromStamp(new Date(now).toISOString()), [now]);

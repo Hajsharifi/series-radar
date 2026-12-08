@@ -61,6 +61,8 @@ jobs:
           SSH_OPTS=(-o StrictHostKeyChecking=yes -o UserKnownHostsFile=known_hosts -p "$DEPLOY_PORT" -i deploy_key)
           scp "${SCP_OPTS[@]}" server/server.py "$DEPLOY_USER@$DEPLOY_HOST:/opt/series-radar-api/server.py"
           scp "${SCP_OPTS[@]}" series_radar.tar.gz "$DEPLOY_USER@$DEPLOY_HOST:/tmp/series_radar.tar.gz"
+          scp "${SCP_OPTS[@]}" deploy/nginx/series-radar.conf "$DEPLOY_USER@$DEPLOY_HOST:/tmp/series-radar-nginx.conf"
+          scp "${SCP_OPTS[@]}" deploy/well-known/assetlinks.json "$DEPLOY_USER@$DEPLOY_HOST:/tmp/series-radar-assetlinks.json"
           ssh "${SSH_OPTS[@]}" "$DEPLOY_USER@$DEPLOY_HOST" 'bash -s' <<'REMOTE'
           set -euo pipefail
           cd /opt/series-radar-api
@@ -86,6 +88,16 @@ jobs:
               ok=1; printf '%s\n' "$body"; break
             fi
           done
+          # Edge config is optional: without passwordless sudo the deploy still
+          # succeeds and the pending config is reported, never silently lost.
+          if sudo -n true 2>/dev/null; then
+            sudo -n install -m 0644 /tmp/series-radar-nginx.conf /etc/nginx/conf.d/series-radar.conf
+            sudo -n install -d -m 0755 /var/www/.well-known
+            sudo -n install -m 0644 /tmp/series-radar-assetlinks.json /var/www/.well-known/assetlinks.json
+            if sudo -n nginx -t 2>/dev/null; then sudo -n systemctl reload nginx; else echo "::warning::nginx config rejected; left the old config in place"; fi
+          else
+            echo "::warning::passwordless sudo unavailable; nginx config left in /tmp/series-radar-nginx.conf"
+          fi
           if [ "$ok" -ne 1 ]; then
             echo "health check failed; rolling back" >&2
             cp -a .prev/series_radar .prev/server.py /opt/series-radar-api/ 2>/dev/null || true

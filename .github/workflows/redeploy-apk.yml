@@ -1,0 +1,56 @@
+name: Redeploy APK mirror
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag to mirror
+        required: true
+        default: v1.17.0
+
+permissions:
+  contents: read
+
+concurrency:
+  group: redeploy-apk
+  cancel-in-progress: false
+
+jobs:
+  mirror:
+    runs-on: ubuntu-latest
+    environment: production
+    env:
+      DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+      DEPLOY_KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+      DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
+      DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+      DEPLOY_PORT: ${{ secrets.DEPLOY_PORT }}
+      TAG: ${{ inputs.tag }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Fetch the release APK
+        run: |
+          VERSION="${TAG#v}"
+          gh release download "$TAG" --pattern "series-radar-${VERSION}.apk" -R "$GITHUB_REPOSITORY"
+          gh release download "$TAG" --pattern "series-radar-${VERSION}.apk.sha256" -R "$GITHUB_REPOSITORY"
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Verify then mirror
+        run: |
+          VERSION="${TAG#v}"
+          sha256sum -c "series-radar-${VERSION}.apk.sha256"
+          printf '%s\n' "$DEPLOY_SSH_KEY" > deploy_key
+          chmod 600 deploy_key
+          if [ -n "$DEPLOY_KNOWN_HOSTS" ]; then
+            printf '%s\n' "$DEPLOY_KNOWN_HOSTS" > known_hosts
+          else
+            ssh-keyscan -p "$DEPLOY_PORT" "$DEPLOY_HOST" > known_hosts
+          fi
+          scp -o StrictHostKeyChecking=yes -o UserKnownHostsFile=known_hosts -P "$DEPLOY_PORT" -i deploy_key \
+            "series-radar-${VERSION}.apk" "$DEPLOY_USER@$DEPLOY_HOST:/var/www/apk/series-radar.apk"
+          scp -o StrictHostKeyChecking=yes -o UserKnownHostsFile=known_hosts -P "$DEPLOY_PORT" -i deploy_key \
+            "series-radar-${VERSION}.apk" "$DEPLOY_USER@$DEPLOY_HOST:/var/www/apk/series-radar-${VERSION}.apk"
+          scp -o StrictHostKeyChecking=yes -o UserKnownHostsFile=known_hosts -P "$DEPLOY_PORT" -i deploy_key \
+            "series-radar-${VERSION}.apk.sha256" "$DEPLOY_USER@$DEPLOY_HOST:/var/www/apk/series-radar-${VERSION}.apk.sha256"

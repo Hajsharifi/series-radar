@@ -73,13 +73,13 @@ export function useSeriesDetail(showId: number | null) {
         total: (data.episodes || []).length,
       },
     };
-  }, [data, tracking.state, showId]);
+  }, [data, tracking, showId]);
 
   const toggleEpisode = useCallback(
     (episodeId: number) => {
       if (showId) tracking.toggleWatched("tmdb", showId, episodeId);
     },
-    [showId, tracking.toggleWatched],
+    [showId, tracking],
   );
 
   return { series, isLoading, toggleEpisode, isWatched: (episodeId: number) =>
