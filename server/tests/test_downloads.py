@@ -93,9 +93,13 @@ def test_resolve_key_returns_found_payload(monkeypatch):
         "title": "The Odyssey", "original": "The Odyssey", "year": "2026",
     })
     monkeypatch.setattr(dl, "_search", lambda kind, query, refresh=False: [
-        {"url": "https://www.myf2ms.top/62388/the-odyssey-2026/", "title": "The Odyssey 2026"},
+        {"url": "https://www.myf2ms.top/62388/the-odyssey-2026/", "title": "The Odyssey 2026",
+         "id": 62388, "endpoint": "posts", "slug": "the-odyssey-2026"},
     ])
-    monkeypatch.setattr(dl, "fetch_page", lambda url, refresh=False, deadline=None: MOVIE_PAGE)
+    monkeypatch.setattr(
+        dl, "fetch_candidate_content",
+        lambda candidate, kind, refresh=False, deadline=None: MOVIE_PAGE,
+    )
     payload = dl.resolve_key("movie:603692")
     assert payload["status"] == "found"
     assert payload["source"]["url"].endswith("the-odyssey-2026/")
@@ -128,7 +132,6 @@ def test_none_results_are_cached_briefly(monkeypatch):
 
     monkeypatch.setattr(dl, "metadata", meta)
     monkeypatch.setattr(dl, "_search", lambda *args, **kwargs: [])
-    monkeypatch.setattr(dl, "_search_html", lambda *args, **kwargs: [])
     first = dl.match_downloads([key])
     second = dl.match_downloads([key])
     assert first[0]["status"] == second[0]["status"] == "none"
@@ -168,37 +171,74 @@ def test_movie_matcher_normalizes_word_numbers_and_ignores_decimal_noise():
     assert dl._matches_movie(decimal_noise, ["Fast & Furious 6"], "2013")
 
 
-def test_html_fallback_runs_when_rest_candidates_are_unrelated(monkeypatch):
-    html_url = "https://www.myf2ms.top/10002/john-wick-chapter-4/"
-    order = []
+def test_rest_search_tries_second_name_and_skips_unrelated(monkeypatch):
+    match_url = "https://www.myf2ms.top/10002/john-wick-chapter-4/"
+    queries = []
+    fetched = []
     monkeypatch.setattr(dl, "metadata", lambda spec, refresh=False: {
-        "title": "John Wick: Chapter 4",
+        "title": "John Wick 4 (FA)",
         "original": "John Wick: Chapter 4",
         "year": "2023",
     })
 
-    def rest(*args, **kwargs):
-        order.append("rest")
+    def rest(kind, query, refresh=False, deadline=None):
+        queries.append(query)
+        if query == "John Wick 4 (FA)":
+            return [{"url": match_url, "title": "John Wick: Chapter 4",
+                     "id": 10002, "endpoint": "posts", "slug": "john-wick-chapter-4"}]
         return [{"url": "https://www.myf2ms.top/10003/dune-part-two/", "title": "Dune: Part Two"}]
 
-    def html(*args, **kwargs):
-        order.append("html")
-        return [{"url": html_url, "title": "John Wick: Chapter 4"}]
-
-    def fetch(url, refresh=False, deadline=None):
-        order.append(("fetch", url))
+    def fetch_content(candidate, kind, refresh=False, deadline=None):
+        fetched.append(candidate["url"])
         return MOVIE_PAGE
 
     monkeypatch.setattr(dl, "_search", rest)
-    monkeypatch.setattr(dl, "_search_html", html)
-    monkeypatch.setattr(dl, "fetch_page", fetch)
+    monkeypatch.setattr(dl, "fetch_candidate_content", fetch_content)
 
     payload = dl.resolve_key("movie:603692")
 
     assert payload["status"] == "found"
-    assert payload["source"]["url"] == html_url
-    assert order.index("rest") < order.index("html")
-    assert not any(item == ("fetch", "https://www.myf2ms.top/10003/dune-part-two/") for item in order)
+    assert payload["source"]["url"] == match_url
+    assert queries == ["John Wick: Chapter 4", "John Wick 4 (FA)"]
+    # The unrelated candidate's content is never fetched.
+    assert fetched == [match_url]
+
+
+def test_fetch_candidate_content_reads_wp_json(monkeypatch):
+    import json as jsonmod
+
+    seen = {}
+
+    def fake_get(url, deadline=None):
+        seen["url"] = url
+        body = jsonmod.dumps({"content": {"rendered": "<p>boxes</p>"}}).encode()
+        return 200, {}, body
+
+    monkeypatch.setattr(dl, "_get", fake_get)
+    monkeypatch.setattr(dl, "cache_get", lambda *args, **kwargs: None)
+    monkeypatch.setattr(dl, "cache_put", lambda *args, **kwargs: None)
+    candidate = {"url": "https://www.myf2ms.top/10002/john-wick-chapter-4/",
+                 "id": 10002, "endpoint": "posts", "slug": "john-wick-chapter-4"}
+    assert dl.fetch_candidate_content(candidate, "movie") == "<p>boxes</p>"
+    assert "/wp-json/wp/v2/posts/10002" in seen["url"]
+
+
+def test_empty_wp_content_marks_links_unavailable(monkeypatch):
+    monkeypatch.setattr(dl, "metadata", lambda spec, refresh=False: {
+        "title": "The Odyssey", "original": "The Odyssey", "year": "2026",
+    })
+    monkeypatch.setattr(dl, "_search", lambda kind, query, refresh=False: [
+        {"url": "https://www.myf2ms.top/62388/the-odyssey-2026/", "title": "The Odyssey 2026",
+         "id": 62388, "endpoint": "posts", "slug": "the-odyssey-2026"},
+    ])
+    monkeypatch.setattr(
+        dl, "fetch_candidate_content",
+        lambda candidate, kind, refresh=False, deadline=None: "",
+    )
+    payload = dl.resolve_key("movie:603692")
+    assert payload["status"] == "found"
+    assert payload["groups"] == []
+    assert payload["linksUnavailable"] is True
 
 
 def test_matcher_cache_uses_v2_prefix(monkeypatch):

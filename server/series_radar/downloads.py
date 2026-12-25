@@ -2,7 +2,9 @@
 
 The client sends only stable keys (``movie:<tmdbId>`` /
 ``series:<tmdb|tvmaze>:<id>``). This module resolves the metadata, finds the
-matching page on www.myf2ms.top, parses its download boxes and returns a
+matching post on www.myf2ms.top via its WordPress REST API (the HTML pages
+answer this server with an anti-bot 403), parses any download boxes the REST
+content exposes and returns a
 cacheable, normalised payload. A source or network failure is reported as
 ``status: "error"`` so neither the UI nor the background worker treats it as
 "no link available".
@@ -678,7 +680,7 @@ def _search(kind, query, refresh=False, deadline=None):
     endpoint = "series" if kind == "series" else "posts"
     url = SOURCE + "/wp-json/wp/v2/" + endpoint + "?" + urllib.parse.urlencode({
         "search": query, "per_page": 8,
-        "_fields": "id,link,title,date",
+        "_fields": "id,link,title,date,slug",
     })
     key = "f2m:search:" + endpoint + ":" + hashlib.sha1(query.lower().encode("utf-8")).hexdigest()
     if not refresh:
@@ -699,38 +701,57 @@ def _search(kind, query, refresh=False, deadline=None):
         link = item.get("link") or ""
         title = _clean_text((item.get("title") or {}).get("rendered", ""))
         if link:
-            results.append({"url": link, "title": title})
+            results.append({
+                "url": link, "title": title,
+                "id": item.get("id"), "endpoint": endpoint,
+                "slug": item.get("slug") or "", "date": item.get("date") or "",
+            })
     cache_put(key, results)
     return results
 
 
-def _search_html(kind, query, refresh=False, deadline=None):
-    """Fallback for pages the REST search does not expose."""
-    url = SOURCE + ("/series/" if kind == "series" else "/") + "?" + urllib.parse.urlencode({"s": query})
-    key = "f2m:htmlsearch:" + kind + ":" + hashlib.sha1(query.lower().encode("utf-8")).hexdigest()
+def fetch_candidate_content(candidate, kind, refresh=False, deadline=None):
+    """Return the REST content HTML for a matched post (may be empty).
+
+    The source theme renders download boxes from post meta that WP-JSON does
+    not expose, so content is usually empty; when boxes do appear in the
+    REST content we parse them exactly like the old HTML pages. No HTML
+    page is fetched: those answer this server with an anti-bot 403.
+    """
+    endpoint = candidate.get("endpoint") or ("series" if kind == "series" else "posts")
+    post_id = candidate.get("id")
+    slug = candidate.get("slug") or ""
+    if not slug:
+        parts = [part for part in urllib.parse.urlsplit(candidate.get("url") or "").path.split("/") if part]
+        slug = parts[-1] if parts else ""
+    cache_id = str(post_id or slug)
+    if not cache_id:
+        return ""
+    key = "f2m:wpcontent:" + endpoint + ":" + hashlib.sha1(cache_id.encode("utf-8")).hexdigest()
     if not refresh:
         cached = cache_get(key, CACHE_FOUND)
         if cached is not None:
             return cached
+    if post_id:
+        url = SOURCE + "/wp-json/wp/v2/%s/%s" % (endpoint, post_id)
+    else:
+        url = SOURCE + "/wp-json/wp/v2/%s?%s" % (
+            endpoint, urllib.parse.urlencode({"slug": slug, "per_page": 1}))
+    url += ("&" if "?" in url else "?") + "_fields=content,excerpt"
     status, _, body = _get(url, deadline=deadline)
+    if status == 404:
+        return ""
     if status != 200:
-        return []
-    page = body.decode("utf-8", "ignore")
-    pattern = (r'href=["\'](https://www\.myf2ms\.top/series/[^"\'#?]+/)["\']'
-               if kind == "series" else
-               r'href=["\'](https://www\.myf2ms\.top/\d+/[^"\'#?]+/)["\']')
-    results = []
-    seen = set()
-    for match in re.finditer(pattern, page, re.I):
-        link = htmlmod.unescape(match.group(1))
-        if link in seen:
-            continue
-        seen.add(link)
-        results.append({"url": link, "title": ""})
-        if len(results) >= 8:
-            break
-    cache_put(key, results)
-    return results
+        raise SourceError("post HTTP %s" % status)
+    try:
+        data = json.loads(body.decode("utf-8", "ignore"))
+    except ValueError as error:
+        raise SourceError("invalid post response") from error
+    if isinstance(data, list):
+        data = data[0] if data else {}
+    content = ((data.get("content") or {}).get("rendered") or "")
+    cache_put(key, content)
+    return content
 
 
 # ---------------------------------------------------------------------------
@@ -830,17 +851,9 @@ def _payload_from_candidates(candidates, spec, names, meta, key, refresh, deadli
             matched = _matches_series(candidate, names)
         if not matched:
             continue
-        if deadline is None:
-            page = fetch_page(candidate["url"], refresh)
-        else:
-            page = fetch_page(candidate["url"], refresh, deadline=deadline)
-        if not page:
-            continue
+        page = fetch_candidate_content(candidate, spec["kind"], refresh, deadline=deadline)
         if spec["kind"] == "movie":
-            groups = parse_movie_page(page)
-            groups = filter_movie_groups(groups)
-            if not groups:
-                continue
+            groups = filter_movie_groups(parse_movie_page(page)) if page else []
             payload = {
                 "key": key, "status": "found", "checkedAt": _now(),
                 "source": {"kind": "movie", "title": meta["title"] or meta["original"],
@@ -848,11 +861,10 @@ def _payload_from_candidates(candidates, spec, names, meta, key, refresh, deadli
                 "groups": groups,
                 "qualityReleased": has_good_quality_movie(groups),
             }
+            if not groups:
+                payload["linksUnavailable"] = True
             return normalize_download_payload(payload)
-        seasons = parse_series_page(page)
-        seasons = filter_series_seasons(seasons)
-        if not seasons:
-            continue
+        seasons = filter_series_seasons(parse_series_page(page)) if page else []
         payload = {
             "key": key, "status": "found", "checkedAt": _now(),
             "source": {"kind": "series", "title": meta["title"] or meta["original"],
@@ -860,6 +872,8 @@ def _payload_from_candidates(candidates, spec, names, meta, key, refresh, deadli
             "seasons": seasons,
             "qualityReleased": has_good_quality_series(seasons),
         }
+        if not seasons:
+            payload["linksUnavailable"] = True
         return normalize_download_payload(payload)
     return None
 
@@ -880,23 +894,17 @@ def resolve_key(key, refresh=False, deadline=None):
         if not names:
             return _not_found(key, meta)
 
-        candidates = _collect_candidates(spec["kind"], names, _search, refresh, deadline)
-        payload = _payload_from_candidates(
-            candidates, spec, names, meta, key, refresh, deadline
-        )
-        if payload is not None:
-            return payload
-
-        # REST search can return plausible but unrelated titles. Always try the
-        # HTML search when the REST candidates did not yield a usable payload.
-        candidates = _collect_candidates(
-            spec["kind"], names, _search_html, refresh, deadline
-        )
-        payload = _payload_from_candidates(
-            candidates, spec, names, meta, key, refresh, deadline
-        )
-        if payload is not None:
-            return payload
+        # REST search only: HTML pages answer this server with a 403
+        # anti-bot challenge. Try each known name until one matches.
+        for name in names[:2]:
+            candidates = _collect_candidates(
+                spec["kind"], [name], _search, refresh, deadline
+            )
+            payload = _payload_from_candidates(
+                candidates, spec, names, meta, key, refresh, deadline
+            )
+            if payload is not None:
+                return payload
         return _not_found(key, meta)
     except SourceError as error:
         return {"key": key, "status": "error", "checkedAt": _now(), "error": str(error)}
