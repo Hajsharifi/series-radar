@@ -387,7 +387,7 @@ export function RadarPage() {
   // (featured TV suggestions removed — replaced by site showcase posters)
 
   // Filter live TV sections with content preferences and date filtering for airingToday
-  const today = useMemo(() => toIsoDay(dateAfterDays(0)), [now]);
+  const today = toIsoDay(dateAfterDays(0)); // refreshed by the minute ticker re-render
   const filteredOnTheAir = useMemo(() => {
     return liveTV.onTheAir.filter((show) => {
       if (!favoriteKeys.has(favoriteKey(show.id, "tmdb"))) return false;
