@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Check, ChevronDown, Copy, Magnet, Play, RefreshCw } from "lucide-react";
-import { openExternalUrl } from "../lib/native";
+import { openExternalUrl, playDirectVideo } from "../lib/native";
 import { toPersianDigits } from "../lib/date";
 import {
   directKindLabel,
@@ -65,12 +65,13 @@ function SectionState<T>({
   return null;
 }
 
-function DirectRow({ item }: { item: DirectSource }) {
+function DirectRow({ item, playTitle }: { item: DirectSource; playTitle: string }) {
   return (
     <div className="flex items-center gap-2 rounded-xl border border-edge/10 bg-black/20 px-2.5 py-2">
       <button
         type="button"
-        onClick={() => openExternalUrl(item.url)}
+        onClick={() => playDirectVideo(item.url, playTitle)}
+        aria-label={`پخش با MX Player: ${item.filename}`}
         className="flex min-w-0 flex-1 items-center gap-2 text-right"
         title={item.filename}
       >
@@ -90,6 +91,9 @@ function DirectRow({ item }: { item: DirectSource }) {
               }`}
             >
               {directKindLabel(item.kind)}
+            </span>
+            <span className="text-micro font-medium text-sky-300">
+              پخش با <span dir="ltr" style={{ unicodeBidi: "isolate" }}>MX Player</span>
             </span>
           </span>
           <span className="block truncate text-micro text-muted" dir="ltr" style={{ unicodeBidi: "isolate" }}>
@@ -286,11 +290,21 @@ export function SourcesPanel({
               onRetry={() => query.refetch()}
             />
             {data.ccloud.items.map((item) => (
-              <DirectRow key={item.url} item={item} />
+              <DirectRow
+                key={item.url}
+                item={item}
+                playTitle={
+                  data.type === "tv"
+                    ? `${data.title} S${String(data.season ?? season).padStart(2, "0")}E${String(
+                        data.episode ?? episode,
+                      ).padStart(2, "0")}`
+                    : data.title
+                }
+              />
             ))}
             {data.ccloud.items.length > 0 && (
               <p className="text-micro text-muted">
-                با ضربه روی هر فایل، پخش از اینترنت خود گوشی شروع میشود.
+                با ضربه روی هر فایل، پخش در MX Player گوشی شروع میشود؛ اگر نصب نباشد، انتخاب پخش‌کننده باز میشود.
               </p>
             )}
           </div>

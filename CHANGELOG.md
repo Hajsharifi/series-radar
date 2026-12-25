@@ -2,6 +2,11 @@
 
 All notable changes to Series Radar are documented here.
 
+## [v1.18.1] - unreleased
+
+- پخش فایل‌های مستقیم فارسی (CCloud) در MX Player گوشی با ضربه روی هر منبع؛ اگر MX Player نصب نباشد، انتخاب پخش‌کننده باز می‌شود.
+- نسخهٔ قبلی: v1.18.0
+
 ## [v1.18.0] - unreleased
 
 - منابع پخش در صفحه جزئیات فیلم و سریال: فایل مستقیم دوبله و زیرنویس چسبیده (CCloud) و منابع تورنت (Torrentio) با انتخاب فصل و قسمت.

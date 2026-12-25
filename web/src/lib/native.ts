@@ -22,6 +22,7 @@ interface AndroidReminderBridge {
   downloadLinksStatus?(): string;
   checkDownloadLinksNow?(): void;
   openExternal?(url: string): void;
+  playInMxPlayer?(url: string, title: string): void;
   downloadAndInstall?(url: string, version: string): void;
   saveCalendarFile?(filename: string, content: string): boolean;
   saveBackupFile?(filename: string, content: string): boolean;
@@ -74,6 +75,24 @@ export function openExternalUrl(url: string): void {
     try {
       if (window.AndroidReminders?.openExternal) {
         window.AndroidReminders.openExternal(url);
+        return;
+      }
+    } catch {
+      /* fall through to browser */
+    }
+  }
+  window.open(url, "_blank", "noopener");
+}
+
+/** Plays a direct video file in MX Player on the phone (Android app only).
+ * In a plain browser, or on an older shell without the bridge, the link
+ * simply opens normally. */
+export function playDirectVideo(url: string, title: string): void {
+  if (!url) return;
+  if (isNativeApp()) {
+    try {
+      if (window.AndroidReminders?.playInMxPlayer) {
+        window.AndroidReminders.playInMxPlayer(url, title);
         return;
       }
     } catch {

@@ -333,6 +333,101 @@ public class MainActivity extends Activity {
         }
     }
 
+    // MX Player editions: free first, then Pro (Arash's phone player).
+    private static final String[] MX_PLAYER_PACKAGES = {
+            "com.mxtech.videoplayer.ad",
+            "com.mxtech.videoplayer.pro",
+    };
+
+    /** Only plain http(s) URLs with a host may reach an external player. */
+    static boolean isHttpVideoUrl(String url) {
+        if (url == null || url.length() > 8192) return false;
+        try {
+            java.net.URI uri = new java.net.URI(url.trim());
+            String scheme = uri.getScheme();
+            return ("http".equalsIgnoreCase(scheme) || "https".equalsIgnoreCase(scheme))
+                    && uri.getHost() != null && !uri.getHost().isEmpty()
+                    && uri.getUserInfo() == null;
+        } catch (Exception ignored) {
+            return false;
+        }
+    }
+
+    /** MIME type from the URL path extension; MX Player keys off this. */
+    static String videoMimeTypeForUrl(String url) {
+        String path = url == null ? "" : url;
+        int cut = path.length();
+        int q = path.indexOf('?');
+        if (q >= 0) cut = Math.min(cut, q);
+        int h = path.indexOf('#');
+        if (h >= 0) cut = Math.min(cut, h);
+        path = path.substring(0, cut).toLowerCase(java.util.Locale.ROOT);
+        if (path.endsWith(".mkv")) return "video/x-matroska";
+        if (path.endsWith(".mp4") || path.endsWith(".m4v")) return "video/mp4";
+        if (path.endsWith(".webm")) return "video/webm";
+        if (path.endsWith(".avi")) return "video/x-msvideo";
+        if (path.endsWith(".mov")) return "video/quicktime";
+        if (path.endsWith(".ts") || path.endsWith(".m2ts") || path.endsWith(".mts")) return "video/mp2t";
+        if (path.endsWith(".m3u8")) return "application/x-mpegURL";
+        if (path.endsWith(".flv")) return "video/x-flv";
+        if (path.endsWith(".wmv")) return "video/x-ms-wmv";
+        if (path.endsWith(".3gp")) return "video/3gpp";
+        return "video/*";
+    }
+
+    private boolean isPackageInstalled(String packageName) {
+        try {
+            getPackageManager().getPackageInfo(packageName, 0);
+            return true;
+        } catch (PackageManager.NameNotFoundException ignored) {
+            return false;
+        }
+    }
+
+    /**
+     * Plays a direct (CCloud) file in MX Player on the phone. The file hosts
+     * only answer Iranian networks, so playback must happen on-device, never
+     * through the server. If neither MX Player edition is installed (or it
+     * refuses the intent), fall back to the generic player chooser so a tap
+     * never silently does nothing.
+     */
+    private void playInMxPlayer(String url, String title) {
+        if (!isHttpVideoUrl(url)) return;
+        Uri uri = Uri.parse(url.trim());
+        String mime = videoMimeTypeForUrl(url);
+        String cleanTitle = title == null ? ""
+                : title.replaceAll("[\\p{Cntrl}]", " ").trim();
+        if (cleanTitle.length() > 200) cleanTitle = cleanTitle.substring(0, 200);
+
+        for (String packageName : MX_PLAYER_PACKAGES) {
+            if (!isPackageInstalled(packageName)) continue;
+            try {
+                Intent intent = new Intent(Intent.ACTION_VIEW);
+                intent.setDataAndType(uri, mime);
+                intent.setPackage(packageName);
+                if (!cleanTitle.isEmpty()) intent.putExtra("title", cleanTitle);
+                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK
+                        | Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                startActivity(intent);
+                return;
+            } catch (Exception ignored) {
+                /* MX Player present but refused: try the other edition/fallback */
+            }
+        }
+
+        try {
+            Intent intent = new Intent(Intent.ACTION_VIEW);
+            intent.setDataAndType(uri, mime);
+            if (!cleanTitle.isEmpty()) intent.putExtra("title", cleanTitle);
+            intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            Intent chooser = Intent.createChooser(intent, "پخش با…");
+            chooser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            startActivity(chooser);
+        } catch (Exception ignored) {
+            openExternalLink(url);
+        }
+    }
+
     private void setBarsColor(String color) {
         try {
             int parsed = Color.parseColor(color);
@@ -587,6 +682,11 @@ public class MainActivity extends Activity {
         @JavascriptInterface
         public void openExternal(String url) {
             runOnUiThread(() -> openExternalLink(url));
+        }
+
+        @JavascriptInterface
+        public void playInMxPlayer(String url, String title) {
+            runOnUiThread(() -> MainActivity.this.playInMxPlayer(url, title));
         }
 
         @JavascriptInterface
