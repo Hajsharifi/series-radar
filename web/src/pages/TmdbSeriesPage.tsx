@@ -10,6 +10,7 @@ import { useEpisodeTracking } from "../hooks/useEpisodeTracking";
 import { Poster } from "../components/Poster";
 import { CreditsSection } from "../components/CreditsSection";
 import { DownloadPanel } from "../components/DownloadPanel";
+import { SourcesPanel } from "../components/SourcesPanel";
 import { seriesDownloadKey } from "../lib/downloads";
 import { posterProxyUrl } from "../lib/poster";
 import type { CastMember } from "../types";
@@ -151,6 +152,23 @@ export default function TmdbSeriesPage() {
     }
     return Array.from(map.entries()).sort((a, b) => a[0] - b[0]);
   }, [episodes]);
+  // Sources default to the latest aired episode (the one most likely to be
+  // wanted now), falling back to S01E01 before any episode data arrives.
+  const latestAired = useMemo(() => {
+    const today = new Date().toISOString().slice(0, 10);
+    return (
+      episodes
+        .filter((episode) => episode.season > 0 && episode.airdate && episode.airdate <= today)
+        .sort((a, b) => b.season - a.season || b.number - a.number)[0] || null
+    );
+  }, [episodes]);
+  const sourceSeasons = useMemo(
+    () =>
+      seasons
+        .filter(([seasonNumber]) => seasonNumber > 0)
+        .map(([seasonNumber, items]) => ({ season: seasonNumber, episodes: items.length })),
+    [seasons],
+  );
 
   if (showQuery.isLoading) {
     return <div className="rounded-card bg-panel/70 px-4 py-16 text-center text-sm text-ink-300">در حال بارگذاری…</div>;
@@ -335,6 +353,15 @@ export default function TmdbSeriesPage() {
       </article>
 
       <DownloadPanel keyName={seriesDownloadKey(showId, "tmdb")} enabled={Boolean(favorite)} />
+
+      <SourcesPanel
+        key={`${latestAired?.season ?? 1}-${latestAired?.number ?? 1}`}
+        type="tv"
+        tmdbId={showId}
+        seasons={sourceSeasons}
+        defaultSeason={latestAired?.season ?? 1}
+        defaultEpisode={latestAired?.number ?? 1}
+      />
 
       {/* Seasons / episodes */}
       <section className="space-y-2">

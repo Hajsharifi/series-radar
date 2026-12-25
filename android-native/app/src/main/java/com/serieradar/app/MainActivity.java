@@ -322,7 +322,8 @@ public class MainActivity extends Activity {
             return;
         }
         String scheme = uri.getScheme();
-        if (!"http".equals(scheme) && !"https".equals(scheme)) return;
+        // magnet: links from the sources panel open in the user's torrent app.
+        if (!"http".equals(scheme) && !"https".equals(scheme) && !"magnet".equals(scheme)) return;
         try {
             Intent intent = new Intent(Intent.ACTION_VIEW, uri);
             intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);

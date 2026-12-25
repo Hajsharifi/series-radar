@@ -36,6 +36,7 @@ from .downloads import MAX_KEYS, match_downloads
 from .http import localized_collection, tmdb_get
 from .metrics import inc_error, inc_request, observe_latency, snapshot
 from .people import person_detail
+from .sources import get_sources
 from .site_showcase import fetch_showcase, start_warmer as start_showcase_warmer
 from .text import normalize_fa
 from .tmdb import (
@@ -152,6 +153,20 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/downloads/match":
                 keys = [item.strip() for item in (query.get("keys") or [""])[0].split(",") if item.strip()]
                 return self.send_json({"items": match_downloads(keys[:MAX_KEYS], force)})
+            if path == "/api/sources":
+                media_type = (query.get("type") or [""])[0]
+                tmdb_id = (query.get("tmdb_id") or [""])[0]
+                if media_type not in ("movie", "tv") or not tmdb_id.isdigit():
+                    return self.send_json({"error": "type=movie|tv and numeric tmdb_id required"}, 400)
+                season = (query.get("season") or ["0"])[0]
+                episode = (query.get("episode") or ["0"])[0]
+                return self.send_json(get_sources(
+                    media_type,
+                    int(tmdb_id),
+                    int(season) if season.isdigit() else 0,
+                    int(episode) if episode.isdigit() else 0,
+                    force,
+                ))
             if path == "/api/metrics":
                 if not self._metrics_allowed():
                     return self.send_json({"error": "unauthorized"}, 401)

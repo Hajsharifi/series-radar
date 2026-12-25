@@ -34,6 +34,7 @@ import { MoviePoster } from "../components/MoviePoster";
 import { JalaliSpans } from "../components/DateChip";
 import { CreditsSection } from "../components/CreditsSection";
 import { DownloadPanel } from "../components/DownloadPanel";
+import { SourcesPanel } from "../components/SourcesPanel";
 import { movieDownloadKey } from "../lib/downloads";
 import { getMovieRemovals } from "../lib/movie-removals";
 import { API_BASE } from "../lib/api";
@@ -396,6 +397,8 @@ export function MovieDetailsPage() {
           />
 
           <DownloadPanel keyName={downloadKey} enabled={Boolean(favorite) || archived} />
+
+          <SourcesPanel type="movie" tmdbId={movieId} />
 
           {movie.overview && (
             <div>

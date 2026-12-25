@@ -10,8 +10,8 @@ android {
         applicationId = "com.serieradar.app"
         minSdk = 24
         targetSdk = 34
-        versionCode = 78
-        versionName = "1.17.3"
+        versionCode = 79
+        versionName = "1.18.0"
     }
 
     signingConfigs {

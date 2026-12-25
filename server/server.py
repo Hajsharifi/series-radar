@@ -20,6 +20,7 @@ from series_radar.config import *  # noqa: F401,F403
 from series_radar.handler import Handler, main  # noqa: F401
 from series_radar.http import *  # noqa: F401,F403
 from series_radar.omdb import *  # noqa: F401,F403
+from series_radar.sources import *  # noqa: F401,F403
 from series_radar.text import *  # noqa: F401,F403
 from series_radar.tmdb import *  # noqa: F401,F403
 
