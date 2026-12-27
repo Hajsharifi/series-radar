@@ -34,6 +34,7 @@ export const PERSONAL_STORE_LABELS: Readonly<Record<string, string>> = {
   [STORAGE_KEYS.downloadsSeen]: "لینک‌های دانلود اعلام‌شده",
   [STORAGE_KEYS.featuredDismissed]: "کاروسل‌های بسته‌شده",
   [STORAGE_KEYS.tasteProfile]: "پروفایل سلیقه (پیشنهادهای ردشده)",
+  [STORAGE_KEYS.sharedLists]: "لیست‌های اشتراکی ذخیره‌شده",
 };
 
 /** Events the stores fire when their key changes, so the UI resyncs. Every
@@ -49,6 +50,7 @@ const PERSONAL_STORE_EVENTS: readonly string[] = [
   PLAY_HISTORY_EVENT,
   SEARCH_HISTORY_EVENT,
   "sr-taste-profile-changed",
+  "sr-shared-lists-changed",
 ];
 
 /** Storage keys the cache button clears: exact keys plus their prefixes. */

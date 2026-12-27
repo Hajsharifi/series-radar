@@ -35,6 +35,7 @@ import { JalaliSpans } from "../components/DateChip";
 import { CreditsSection } from "../components/CreditsSection";
 import { DownloadPanel } from "../components/DownloadPanel";
 import { SourcesPanel } from "../components/SourcesPanel";
+import { ShareTitleButton } from "../components/ShareTitleButton";
 import { SimilarRow } from "../components/SimilarRow";
 import { movieDownloadKey } from "../lib/downloads";
 import { getMovieRemovals } from "../lib/movie-removals";
@@ -168,7 +169,16 @@ export function MovieDetailsPage() {
     <div className="space-y-5">
       <div className="flex items-center justify-between gap-2">
         <BackButton className="text-muted" />
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <ShareTitleButton
+            input={{
+              kind: "movie",
+              id: movie.id,
+              title: movie.title,
+              originalTitle: movie.originalTitle,
+              sources: linkedSources,
+            }}
+          />
           {stage === "quality" && (
             <Button
               variant={tracked.ids.has(movie.id) ? "secondary" : "ghost"}

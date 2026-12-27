@@ -43,6 +43,7 @@ interface AndroidReminderBridge {
   downloadAndInstall?(url: string, version: string): void;
   saveCalendarFile?(filename: string, content: string): boolean;
   saveBackupFile?(filename: string, content: string): boolean;
+  shareText?(title: string, text: string): boolean;
   setSystemBarsColor?(color: string): void;
 }
 
@@ -184,6 +185,17 @@ export function playDirectVideo(
     }
   }
   window.open(url, "_blank", "noopener");
+}
+
+/** Opens the Android share sheet (ACTION_SEND chooser). False on web or on
+ * an older shell without the bridge, so callers can fall back. */
+export function shareViaNative(title: string, text: string): boolean {
+  if (!isNativeApp() || !text) return false;
+  try {
+    return window.AndroidReminders?.shareText?.(title, text) === true;
+  } catch {
+    return false;
+  }
 }
 
 /** Downloads the GitHub release APK and hands it to the package installer. */

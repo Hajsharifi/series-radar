@@ -90,6 +90,10 @@ jobs:
             exit 1
           fi
 
+      - name: Test Android unit logic
+        working-directory: ./android-native
+        run: ./gradlew testDebugUnitTest
+
       # Web assets are synced automatically by the syncWebAssets Gradle task
       # (preBuild depends on it), so stale/partial APKs are impossible.
       - name: Build APK

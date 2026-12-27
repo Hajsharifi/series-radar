@@ -27,6 +27,7 @@ const CalendarPage = lazy(() => import("./pages/CalendarPage"));
 const MovieHistoryPage = lazy(() => import("./pages/MovieHistoryPage"));
 const PersonPage = lazy(() => import("./pages/PersonPage"));
 const DownloadsPage = lazy(() => import("./pages/DownloadsPage"));
+const SharedListPage = lazy(() => import("./pages/SharedListPage"));
 
 function RedirectToTv() {
   const { id } = useParams();
@@ -62,6 +63,7 @@ export default function App() {
                 <Route path="/calendar" element={<CalendarPage />} />
                 <Route path="/movie-history" element={<MovieHistoryPage />} />
                 <Route path="/downloads" element={<DownloadsPage />} />
+                <Route path="/shared" element={<SharedListPage />} />
                 <Route path="*" element={<Navigate to="/" replace />} />
               </Route>
             </Routes>

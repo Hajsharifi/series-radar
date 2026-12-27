@@ -252,30 +252,81 @@ public class MainActivity extends Activity {
     private String routeFromUri(Uri uri) {
         if (!"https".equals(uri.getScheme())) return null;
         if (!"radar.hajsharifi.online".equals(uri.getHost())) return null;
+        // Share links carry the route in the fragment:
+        // https://radar.hajsharifi.online:8443/#/tv/123?season=1&episode=2
+        // and shared watchlists as /#/shared?d=SR1.… (never sent to a server).
+        String fragment = uri.getFragment();
+        if (fragment != null && fragment.startsWith("/")) {
+            return sanitizeRoute(fragment);
+        }
         String path = uri.getPath() == null ? "/" : uri.getPath();
         if (path.equals("/calendar")) return "/calendar";
+        if (path.equals("/favorites")) return "/favorites";
         if (path.equals("/search")) {
             String q = uri.getQueryParameter("q");
             return q == null || q.isEmpty() ? "/search" : "/search?q=" + Uri.encode(q);
+        }
+        if (path.equals("/shared")) {
+            String d = uri.getQueryParameter("d");
+            return d == null ? null : sanitizeRoute("/shared?d=" + d);
         }
         String[] parts = path.split("/");
         // ["", "tv", "<id>"] or ["", "movie", "<id>"]
         if (parts.length == 3 && ("tv".equals(parts[1]) || "movie".equals(parts[1]))) {
             String id = parts[2];
             if (!id.matches("[0-9]{1,12}")) return null;
-            return "/" + parts[1] + "/" + id;
+            StringBuilder route = new StringBuilder("/").append(parts[1]).append("/").append(id);
+            String season = uri.getQueryParameter("season");
+            String episode = uri.getQueryParameter("episode");
+            String sources = uri.getQueryParameter("sources");
+            StringBuilder query = new StringBuilder();
+            if (season != null && season.matches("[0-9]{1,3}")) {
+                query.append(query.length() == 0 ? "?" : "&").append("season=").append(season);
+            }
+            if (episode != null && episode.matches("[0-9]{1,4}")) {
+                query.append(query.length() == 0 ? "?" : "&").append("episode=").append(episode);
+            }
+            if ("1".equals(sources)) {
+                query.append(query.length() == 0 ? "?" : "&").append("sources=1");
+            }
+            return route.append(query).toString();
         }
         return null;
     }
 
-    /** A route is a hash path, never JavaScript. */
-    private String sanitizeRoute(String route) {
-        if (route == null || route.length() > 2000) return null;
+    /**
+     * A route is a hash path, never JavaScript. Allowlist only, with the
+     * shared-watchlist payload pinned to its SR1 code shape. Pure logic so
+     * unit tests can pin it without an Android runtime.
+     */
+    static String sanitizeRoute(String route) {
+        if (route == null || route.length() > 10000) return null;
         if (!route.startsWith("/")) return null;
-        for (String allowed : new String[]{"/tv/", "/movie/", "/show/", "/calendar", "/search", "/favorites", "/settings", "/downloads"}) {
-            if (route.equals(allowed) || route.startsWith(allowed)) return route;
+        for (int i = 0; i < route.length(); i++) {
+            char c = route.charAt(i);
+            if (c < 0x20 || c == '"' || c == '\'' || c == '\\' || c == '<' || c == '>' || c == ' ') {
+                return null;
+            }
+        }
+        if (route.startsWith("/shared")) {
+            // /shared?d=SR1.<base64url>.<checksum> and nothing else.
+            return route.matches("/shared\\?d=SR1\\.[A-Za-z0-9_-]+\\.[0-9a-f]{8}") ? route : null;
+        }
+        if (route.length() > 500) return null;
+        if (route.matches("/(tv|movie|show)/[0-9]{1,12}(\\?(season=[0-9]{1,3}&?|episode=[0-9]{1,4}&?|sources=1&?)*)?")) {
+            return route;
+        }
+        for (String allowed : new String[]{"/calendar", "/search", "/favorites", "/settings", "/downloads", "/my-radar", "/movies"}) {
+            if (route.equals(allowed) || route.startsWith(allowed + "?")) return route;
         }
         return null;
+    }
+
+    /** Fragment of a share link ("#/tv/123?…") to an internal route, or null. */
+    static String routeFromFragment(String fragment) {
+        if (fragment == null) return null;
+        String route = fragment.startsWith("#") ? fragment.substring(1) : fragment;
+        return sanitizeRoute(route);
     }
 
     private void openPendingRoute() {
@@ -284,7 +335,7 @@ public class MainActivity extends Activity {
         pendingRoute = null;
         String safe = sanitizeRoute(route);
         if (safe == null) return;
-        webView.evaluateJavascript("window.location.hash = '#" + JSONObject.quote(safe) + "';", null);
+        webView.evaluateJavascript("window.location.hash = " + JSONObject.quote("#" + safe) + ";", null);
     }
 
     private void requestNotificationPermissionInternal() {
@@ -332,6 +383,37 @@ public class MainActivity extends Activity {
             startActivity(intent);
         } catch (Exception ignored) {
             /* no browser installed */
+        }
+    }
+
+    /**
+     * Validates a share request from the WebView: non-empty text, bounded
+     * sizes. Returns {subject, text} or null. Pure logic for unit tests.
+     */
+    static String[] sharePayload(String title, String text) {
+        if (text == null) return null;
+        String cleanText = text.trim();
+        if (cleanText.isEmpty() || cleanText.length() > 12000) return null;
+        String cleanTitle = title == null ? "" : title.trim();
+        if (cleanTitle.length() > 200) cleanTitle = cleanTitle.substring(0, 200);
+        return new String[]{cleanTitle, cleanText};
+    }
+
+    /** Android share sheet (ACTION_SEND text/plain chooser). */
+    private void openShareSheet(String title, String text) {
+        try {
+            Intent intent = new Intent(Intent.ACTION_SEND);
+            intent.setType("text/plain");
+            if (!title.isEmpty()) {
+                intent.putExtra(Intent.EXTRA_SUBJECT, title);
+                intent.putExtra(Intent.EXTRA_TITLE, title);
+            }
+            intent.putExtra(Intent.EXTRA_TEXT, text);
+            Intent chooser = Intent.createChooser(intent, "اشتراک‌گذاری");
+            chooser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            startActivity(chooser);
+        } catch (Exception ignored) {
+            Toast.makeText(this, "اشتراک‌گذاری ممکن نشد", Toast.LENGTH_SHORT).show();
         }
     }
 
@@ -958,6 +1040,14 @@ public class MainActivity extends Activity {
                     }
                 }
             });
+        }
+
+        @JavascriptInterface
+        public boolean shareText(String title, String text) {
+            String[] payload = sharePayload(title, text);
+            if (payload == null) return false;
+            runOnUiThread(() -> openShareSheet(payload[0], payload[1]));
+            return true;
         }
 
         @JavascriptInterface

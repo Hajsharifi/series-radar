@@ -11,6 +11,7 @@ import { Poster } from "../components/Poster";
 import { CreditsSection } from "../components/CreditsSection";
 import { DownloadPanel } from "../components/DownloadPanel";
 import { SourcesPanel } from "../components/SourcesPanel";
+import { ShareTitleButton } from "../components/ShareTitleButton";
 import { SimilarRow } from "../components/SimilarRow";
 import { seriesDownloadKey } from "../lib/downloads";
 import { posterProxyUrl } from "../lib/poster";
@@ -108,6 +109,11 @@ export default function TmdbSeriesPage() {
   const linkedEpisode = Number(searchParams.get("episode")) || null;
   const linkedSources = searchParams.get("sources") === "1";
   const [openSeason, setOpenSeason] = useState<number | null>(null);
+  const [sourceSelection, setSourceSelection] = useState<{
+    season: number;
+    episode: number;
+    open: boolean;
+  } | null>(null);
   const tracking = useEpisodeTracking();
   const favorites = useFavorites();
   const favorite = favorites.find(showId, "tmdb");
@@ -199,8 +205,20 @@ export default function TmdbSeriesPage() {
 
   return (
     <div className="space-y-5">
-      <div className="flex items-center justify-between gap-2">
+      <div className="flex flex-wrap items-center justify-between gap-2">
         <BackButton className="text-muted" />
+        <div className="flex flex-wrap items-center gap-2">
+        <ShareTitleButton
+          input={{
+            kind: "tv",
+            id: showId,
+            title: show.title,
+            originalTitle: show.originalTitle,
+            season: sourceSelection?.open ? sourceSelection.season : null,
+            episode: sourceSelection?.open ? sourceSelection.episode : null,
+            sources: Boolean(sourceSelection?.open),
+          }}
+        />
         <Button
           variant={favorite ? "primary" : "secondary"}
           size="sm"
@@ -209,6 +227,7 @@ export default function TmdbSeriesPage() {
           <Star className="h-3.5 w-3.5" fill={favorite ? "currentColor" : "none"} strokeWidth={1.8} />
           {favorite ? "ستاره‌دار" : "ستاره"}
         </Button>
+        </div>
       </div>
 
       <article className="overflow-hidden rounded-3xl border border-edge/10 bg-panel/80">
@@ -372,6 +391,7 @@ export default function TmdbSeriesPage() {
         originalTitle={show.originalTitle}
         posterPath={show.posterPath}
         autoOpen={linkedSources}
+        onSelectionChange={setSourceSelection}
       />
 
       {/* Seasons / episodes */}

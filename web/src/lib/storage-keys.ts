@@ -42,6 +42,8 @@ export const STORAGE_KEYS = {
   featuredDismissed: "sr:featured-dismissed:v1",
   /** Taste profile: «علاقه ندارم» dismissals + seeds muted by a reset. */
   tasteProfile: "sr:taste-profile:v1",
+  /** Named lists saved from shared watchlists (imported, kept separate). */
+  sharedLists: "sr:shared-lists:v1",
   settings: "sr:settings:v1",
   amoled: "sr:amoled:v1",
   errorLog: "sr:error-log:v1",
@@ -84,6 +86,7 @@ export const PERSONAL_KEYS: readonly string[] = [
   STORAGE_KEYS.downloadsSeen,
   STORAGE_KEYS.featuredDismissed,
   STORAGE_KEYS.tasteProfile,
+  STORAGE_KEYS.sharedLists,
 ];
 
 /** Preferences, not user content: resetting them restores defaults. */

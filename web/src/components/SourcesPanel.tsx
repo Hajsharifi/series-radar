@@ -432,6 +432,7 @@ export function SourcesPanel({
   originalTitle,
   posterPath,
   autoOpen = false,
+  onSelectionChange,
 }: {
   type: "movie" | "tv";
   tmdbId: number;
@@ -445,6 +446,8 @@ export function SourcesPanel({
   posterPath?: string | null;
   /** Open expanded (calendar / continue-watching deep link). */
   autoOpen?: boolean;
+  /** Reports the selected episode while open, for episode share links. */
+  onSelectionChange?: (selection: { season: number; episode: number; open: boolean }) => void;
 }) {
   const [open, setOpen] = useState(autoOpen);
   const [season, setSeason] = useState(defaultSeason);
@@ -464,6 +467,10 @@ export function SourcesPanel({
     return () => window.clearInterval(timer);
   }, [open, downloadsSupported]);
   const [chosenSubtitle, setChosenSubtitle] = useState<SubtitleOption | null>(null);
+
+  useEffect(() => {
+    onSelectionChange?.({ season, episode, open });
+  }, [season, episode, open, onSelectionChange]);
 
   const seasonOptions = useMemo(
     () => (seasons.length > 0 ? seasons : [{ season: defaultSeason, episodes: defaultEpisode }]),

@@ -28,6 +28,7 @@ import { favoriteKey, favoriteIdentities, groupByIdentity, titleIdentity } from 
 import { ShowRow } from "../components/ShowCard";
 import { MovieRow } from "../components/MovieCard";
 import { MovieHistoryPageLink } from "../components/MovieHistoryLink";
+import { ShareWatchlistPanel } from "../components/ShareWatchlistPanel";
 import { EmptyState } from "../components/StateViews";
 import { Star } from "lucide-react";
 
@@ -326,6 +327,8 @@ export function FavoritesPage() {
           </Link>
         </div>
       </header>
+
+      <ShareWatchlistPanel />
 
       <div className="flex flex-wrap gap-2">
         <button

@@ -10,6 +10,7 @@ import {
   saveTasteStore,
   type TasteStore,
 } from "./taste";
+import { getSharedLists, replaceSharedLists, type SavedSharedList } from "./shared-lists";
 import {
   loadPlayHistory,
   replacePlayHistory,
@@ -28,6 +29,8 @@ export interface BackupData {
   playHistory?: PlayHistory;
   /** Taste dismissals/reset state for «پیشنهاد برای تو». */
   tasteProfile?: TasteStore;
+  /** Named lists saved from shared watchlists. */
+  sharedLists?: SavedSharedList[];
 }
 
 const EPISODE_KEY = STORAGE_KEYS.episodeTracking;
@@ -42,6 +45,7 @@ export function exportBackup(): BackupData {
     episodeTracking: readEpisodeTracking(),
     playHistory: loadPlayHistory(),
     tasteProfile: loadTasteStore(),
+    sharedLists: getSharedLists(),
   };
 }
 
@@ -88,6 +92,9 @@ export function importBackup(jsonText: string): { ok: boolean; error?: string } 
     localStorage.setItem(STORAGE_KEYS.movieTrack, JSON.stringify(data.trackedMovies));
     if (data.playHistory) {
       replacePlayHistory(data.playHistory);
+    }
+    if (data.sharedLists) {
+      replaceSharedLists(data.sharedLists);
     }
     if (data.tasteProfile) {
       saveTasteStore(normalizeTasteStore(data.tasteProfile));
