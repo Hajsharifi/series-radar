@@ -5,6 +5,12 @@ import { getTrackedMovies } from "./movie-track";
 import { STORAGE_KEYS } from "./storage-keys";
 import { notifyEpisodeTrackingChanged } from "./episode-tracking";
 import {
+  loadTasteStore,
+  normalizeTasteStore,
+  saveTasteStore,
+  type TasteStore,
+} from "./taste";
+import {
   loadPlayHistory,
   replacePlayHistory,
   type PlayHistory,
@@ -20,6 +26,8 @@ export interface BackupData {
   episodeTracking?: Record<string, number[]>;
   /** Last-played titles for «ادامه تماشا». */
   playHistory?: PlayHistory;
+  /** Taste dismissals/reset state for «پیشنهاد برای تو». */
+  tasteProfile?: TasteStore;
 }
 
 const EPISODE_KEY = STORAGE_KEYS.episodeTracking;
@@ -33,6 +41,7 @@ export function exportBackup(): BackupData {
     trackedMovies: getTrackedMovies(),
     episodeTracking: readEpisodeTracking(),
     playHistory: loadPlayHistory(),
+    tasteProfile: loadTasteStore(),
   };
 }
 
@@ -79,6 +88,9 @@ export function importBackup(jsonText: string): { ok: boolean; error?: string } 
     localStorage.setItem(STORAGE_KEYS.movieTrack, JSON.stringify(data.trackedMovies));
     if (data.playHistory) {
       replacePlayHistory(data.playHistory);
+    }
+    if (data.tasteProfile) {
+      saveTasteStore(normalizeTasteStore(data.tasteProfile));
     }
     if (data.episodeTracking) {
       localStorage.setItem(EPISODE_KEY, JSON.stringify(data.episodeTracking));

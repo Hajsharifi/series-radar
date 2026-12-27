@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: Series Radar API
-  version: 1.23.0
+  version: 1.24.0
   description: |
     TMDB-backed API for Series Radar (series and movies). All endpoints return JSON.
     Base URL: https://radar.hajsharifi.online:8443
@@ -139,6 +139,28 @@ paths:
       responses:
         "200":
           description: Filtered items with page/totalPages/totalResults/partial/availabilityFilterApplied/poolChecked
+  /api/recommendations:
+    get:
+      summary: Taste profile + personalized recommendations from bounded device seeds
+      parameters:
+        - name: seeds
+          in: query
+          description: "Comma-separated type:id:weight seeds (max 12), e.g. tv:1396:3,movie:603:2.5. Empty = cold start."
+          schema: { type: string }
+        - name: exclude
+          in: query
+          description: "Comma-separated type:id titles never to recommend back (starred/watched/played/dismissed, max 300)."
+          schema: { type: string }
+        - name: page
+          in: query
+          description: Shuffle page for the genre discover pool (1-5).
+          schema: { type: integer }
+        - name: limit
+          in: query
+          schema: { type: integer }
+      responses:
+        "200":
+          description: Items with Persian reasons plus profile (topGenres/typeShare/eraDecade/ratingFloor), coldStart, partial (availability check incomplete), aiUsed
   /api/tv/discover:
     get:
       summary: Discover TV shows

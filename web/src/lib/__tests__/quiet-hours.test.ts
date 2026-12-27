@@ -8,6 +8,7 @@ const base: AppSettings = {
   quietHoursEnabled: true,
   quietStart: "23:00",
   quietEnd: "07:00",
+  personalizationEnabled: true,
 };
 
 function at(hh: number, mm = 0, day = 20) {

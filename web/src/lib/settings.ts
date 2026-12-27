@@ -8,6 +8,8 @@ export interface AppSettings {
   quietHoursEnabled: boolean;
   quietStart: string;
   quietEnd: string;
+  /** «پیشنهاد برای تو» taste personalization; off = no seeds leave the device. */
+  personalizationEnabled: boolean;
 }
 
 const DEFAULT: AppSettings = {
@@ -15,6 +17,7 @@ const DEFAULT: AppSettings = {
   quietHoursEnabled: false,
   quietStart: "23:00",
   quietEnd: "07:00",
+  personalizationEnabled: true,
 };
 
 export const LEAD_OPTIONS = [
@@ -41,6 +44,7 @@ export function getSettings(): AppSettings {
       quietHoursEnabled: parsed?.quietHoursEnabled === true,
       quietStart: validTime(parsed?.quietStart, DEFAULT.quietStart),
       quietEnd: validTime(parsed?.quietEnd, DEFAULT.quietEnd),
+      personalizationEnabled: parsed?.personalizationEnabled !== false,
     };
   } catch {
     return { ...DEFAULT };
@@ -70,4 +74,18 @@ export function setQuietHours(enabled: boolean, start: string, end: string): App
     quietStart: validTime(start, current.quietStart),
     quietEnd: validTime(end, current.quietEnd),
   });
+}
+
+export function setPersonalizationEnabled(enabled: boolean): AppSettings {
+  const current = getSettings();
+  return save({ ...current, personalizationEnabled: enabled });
+}
+
+export function subscribeSettings(listener: () => void): () => void {
+  window.addEventListener("sr-settings-changed", listener);
+  window.addEventListener("storage", listener);
+  return () => {
+    window.removeEventListener("sr-settings-changed", listener);
+    window.removeEventListener("storage", listener);
+  };
 }

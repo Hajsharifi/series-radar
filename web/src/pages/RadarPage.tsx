@@ -52,6 +52,7 @@ import { LayoutGrid, List, Radar, RefreshCw, RotateCcw, Rows3, Search, Share2, S
 import { Button, Chip, Input, SectionHeader } from "../components/ui";
 import { Poster } from "../components/Poster";
 import { ContinueWatching } from "../components/ContinueWatching";
+import { RecommendationsRow } from "../components/RecommendationsRow";
 
 const FILTERS: Array<{ key: ShowFilters["category"]; label: string }> = [
   { key: "all", label: "همه" },
@@ -590,6 +591,8 @@ export function RadarPage() {
       </section>
 
       {!hasNarrowingFilters && <ContinueWatching />}
+
+      {!hasNarrowingFilters && <RecommendationsRow />}
 
       {showcase.length > 0 && !hasNarrowingFilters && (
         <section>

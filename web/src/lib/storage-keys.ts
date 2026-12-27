@@ -40,6 +40,8 @@ export const STORAGE_KEYS = {
   downloadsSeen: "sr:downloads:seen:v1",
   /** Showcases the user dismissed. */
   featuredDismissed: "sr:featured-dismissed:v1",
+  /** Taste profile: «علاقه ندارم» dismissals + seeds muted by a reset. */
+  tasteProfile: "sr:taste-profile:v1",
   settings: "sr:settings:v1",
   amoled: "sr:amoled:v1",
   errorLog: "sr:error-log:v1",
@@ -81,6 +83,7 @@ export const PERSONAL_KEYS: readonly string[] = [
   STORAGE_KEYS.searchHistory,
   STORAGE_KEYS.downloadsSeen,
   STORAGE_KEYS.featuredDismissed,
+  STORAGE_KEYS.tasteProfile,
 ];
 
 /** Preferences, not user content: resetting them restores defaults. */

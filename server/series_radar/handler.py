@@ -38,6 +38,7 @@ from .downloads import MAX_KEYS, match_downloads
 from .http import localized_collection, tmdb_get
 from .metrics import inc_error, inc_request, observe_latency, snapshot
 from .people import person_detail
+from .recommendations import parse_recommendation_params, recommendations
 from .sources import get_availability, get_sources, parse_availability_items
 from .subtitles import SubtitleNotFound, get_subtitle_file, get_subtitles
 from .site_showcase import (
@@ -421,6 +422,13 @@ class Handler(BaseHTTPRequestHandler):
                 # Advanced search/discover: genre/year/TMDB-rating/sort plus
                 # bounded dub/sub-only filtering (see discover.py caps).
                 return self.send_json(discover(parse_discover_params(flat_query)))
+            if path == "/api/recommendations":
+                # Taste profile + «پیشنهاد برای تو»: bounded seed ids with
+                # weights and an exclude list from the device; profile and
+                # ranking computed here (see recommendations.py). No seeds
+                # is the honest cold start, not an error.
+                return self.send_json(
+                    recommendations(parse_recommendation_params(flat_query)))
             if path == "/api/movies/discover":
                 params = dict(flat_query)
                 params.pop("refresh", None)

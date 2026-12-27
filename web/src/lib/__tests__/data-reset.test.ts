@@ -30,6 +30,7 @@ const EXPECTED_PERSONAL_KEYS: readonly string[] = [
   "sr:downloads:seen:v1",
   "sr:featured-dismissed:v1",
   "sr:play-history:v1",
+  "sr:taste-profile:v1",
 ];
 
 const EXPECTED_CACHE_KEYS: readonly string[] = [

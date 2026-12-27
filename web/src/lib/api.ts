@@ -10,7 +10,7 @@ const LOCAL_API = "http://127.0.0.1:8090";
 
 function isLocalHost(): boolean {
   if (typeof window === "undefined") return false;
-  return ["localhost", "127.0.0.1", "::1"].includes(window.location.hostname);
+  return ["localhost", "127.0.0.1", "::1"].includes(window.location?.hostname ?? "");
 }
 
 export const API_BASE =
