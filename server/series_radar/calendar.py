@@ -190,26 +190,40 @@ def _one_show(show_id, start, end, extra_seasons, today,
     )
 
     # What the client receives: episodes inside the window, the full
-    # explicitly-requested seasons (continue watching), and the aired part
-    # of the latest season (caught-up / progress). Deduped by episode id,
-    # falling back to season+number when TMDB has no id yet.
+    # explicitly-requested seasons (continue watching), and the recent
+    # aired part of the latest season (caught-up / progress). Deduped by
+    # episode id, falling back to season+number when TMDB has no id yet.
+    # The cap keeps window episodes first, then requested seasons, then the
+    # newest aired ones — a decades-long single season (800+ episodes) must
+    # never push this week's episode out of the payload.
+    recent_floor = (today - dt.timedelta(days=62)).isoformat()
     wanted = {}
     for ep in fetched:
         in_window = bool(ep.get("airdate")) and start_iso <= ep["airdate"] <= end_iso
         in_extra = ep.get("season") in set(extra_seasons)
-        in_latest_aired = (
+        in_latest_recent = (
             ep.get("season") == latest_season
             and bool(ep.get("airdate"))
-            and ep["airdate"] <= today_iso
+            and recent_floor <= ep["airdate"] <= today_iso
         )
-        if not (in_window or in_extra or in_latest_aired):
+        if not (in_window or in_extra or in_latest_recent):
             continue
+        priority = 0 if in_window else 1 if in_extra else 2
         key = ep.get("id") or (ep.get("season"), ep.get("number"))
-        wanted[key] = ep
-    episodes_out = sorted(
+        if key not in wanted or priority < wanted[key][0]:
+            wanted[key] = (priority, ep)
+    ranked = sorted(
         wanted.values(),
-        key=lambda ep: (ep.get("season") or 0, ep.get("number") or 0),
+        key=lambda item: (
+            item[0],
+            # newest first inside a priority band
+            -int((item[1].get("airdate") or "0000-00-00").replace("-", "")),
+        ),
     )[:MAX_EPISODES_PER_SHOW]
+    episodes_out = sorted(
+        (ep for _, ep in ranked),
+        key=lambda ep: (ep.get("season") or 0, ep.get("number") or 0),
+    )
 
     return {
         "id": show_id,

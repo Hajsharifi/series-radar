@@ -140,3 +140,37 @@ def test_calendar_batch_one_broken_show_does_not_fail_batch():
     )
     assert payload["shows"][0]["title"] == "Show 7"
     assert payload["shows"][1] == {"id": 9, "error": True}
+
+
+def test_calendar_batch_huge_single_season_keeps_window_episode():
+    # A decades-long show can have one 800+ episode season; the payload cap
+    # must keep this week's episode, not the oldest 400.
+    def detail(show_id):
+        base = _detail(show_id)
+        base["seasons"] = _seasons((1, "2010-07-11"))
+        base["numberOfSeasons"] = 1
+        base["nextEpisode"] = None
+        return base
+
+    def season(show_id, season_number):
+        start = dt.date(2010, 7, 11)
+        eps = []
+        for number in range(1, 838):
+            airdate = start + dt.timedelta(days=7 * (number - 1))
+            eps.append({
+                "id": 1000 + number, "season_number": 1,
+                "episode_number": number, "name": "E%d" % number,
+                "air_date": airdate.isoformat(),
+            })
+        # Force one episode inside the visible window.
+        eps[-1]["air_date"] = "2026-12-27"
+        return {"episodes": eps}
+
+    payload = calendar_batch(
+        [7], START, END, today=TODAY,
+        detail_fn=detail, season_fn=season, correct_fn=lambda *_: None,
+    )
+    episodes = payload["shows"][0]["episodes"]
+    assert len(episodes) <= 400
+    assert any(ep["airdate"] == "2026-12-27" for ep in episodes)
+    assert payload["shows"][0]["lastAired"]["airdate"] == "2026-12-27"
