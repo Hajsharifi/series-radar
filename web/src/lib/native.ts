@@ -33,6 +33,7 @@ interface AndroidReminderBridge {
     subtitleName: string,
   ): void;
   playerDiagnostics?(): string;
+  uiSourceInfo?(): string;
   startDownload?(payloadJson: string): string;
   listDownloads?(): string;
   pauseDownload?(id: string): boolean;
@@ -439,4 +440,46 @@ export function updateWidgetData(items: Array<{
   } catch {
     /* ignore */
   }
+}
+
+export interface UiSourceInfo {
+  /** Where the Android shell loaded the web UI from. */
+  source: "remote" | "cached" | "bundled";
+  /** The shell's own app version. */
+  appVersion: string;
+  /** Epoch milliseconds of the last successful remote fetch. */
+  fetchedAt: number;
+}
+
+/** Asks the Android shell where the loaded web UI came from.
+ * Null on the web, on an older shell without the bridge method, or on any
+ * invalid answer: the UI must then stay silent rather than guess. */
+export function getUiSourceInfo(): UiSourceInfo | null {
+  if (!isNativeApp()) return null;
+  try {
+    const raw = window.AndroidReminders?.uiSourceInfo?.();
+    if (!raw) return null;
+    const value = JSON.parse(raw) as Partial<UiSourceInfo>;
+    if (value.source !== "remote" && value.source !== "cached" && value.source !== "bundled") {
+      return null;
+    }
+    return {
+      source: value.source,
+      appVersion: typeof value.appVersion === "string" ? value.appVersion : "",
+      fetchedAt:
+        typeof value.fetchedAt === "number" && Number.isFinite(value.fetchedAt)
+          ? value.fetchedAt
+          : 0,
+    };
+  } catch {
+    return null;
+  }
+}
+
+/** Honest source label: never claims "online" unless the shell said so. */
+export function uiSourceLabel(info: UiSourceInfo | null, native: boolean): string {
+  if (!info) return native ? "نامشخص" : "وب";
+  if (info.source === "remote") return "آنلاین — آخرین نسخهٔ وب";
+  if (info.source === "cached") return "آخرین نسخهٔ آنلاین (حافظهٔ گوشی)";
+  return "داخل اپ — آفلاین";
 }

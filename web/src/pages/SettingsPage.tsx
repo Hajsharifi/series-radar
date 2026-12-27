@@ -16,10 +16,12 @@ import {
   getDownloadCheckStatus,
   getBackgroundCheckStatus,
   getPlayerDiagnostics,
+  getUiSourceInfo,
   isNativeApp,
   openExactAlarmSettings,
   openExternalUrl,
   requestNotificationPermission,
+  uiSourceLabel,
 } from "../lib/native";
 import { setAmoled, useAmoled } from "../lib/theme";
 import { BackButton } from "../components/BackButton";
@@ -57,6 +59,7 @@ export function SettingsPage() {
   const [quietEnd, setQuietEnd] = useState(() => getSettings().quietEnd);
   const [bgCheck, setBgCheck] = useState(() => getBackgroundCheckStatus());
   const [playerDiag] = useState(() => getPlayerDiagnostics());
+  const [uiSource] = useState(() => getUiSourceInfo());
   const [dlCheck, setDlCheck] = useState(() => getDownloadCheckStatus());
   const [avCheck, setAvCheck] = useState(() => getAvailabilityCheckStatus());
 
@@ -503,7 +506,11 @@ export function SettingsPage() {
 
       <section className="rounded-card border border-edge/10 bg-panel/70 p-4">
         <h2 className="mb-2 text-sm font-bold text-white">درباره</h2>
-        <Row label="نسخه" value={toPersianDigits(__APP_VERSION__)} />
+        <Row label="نسخهٔ رابط کاربری" value={toPersianDigits(__APP_VERSION__)} />
+        <Row label="منبع رابط کاربری" value={uiSourceLabel(uiSource, isNativeApp())} />
+        {uiSource?.appVersion ? (
+          <Row label="نسخهٔ اپ اندروید" value={toPersianDigits(uiSource.appVersion)} />
+        ) : null}
         <Row
           label="پخش‌کنندهٔ ویدیو"
           value={

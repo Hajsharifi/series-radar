@@ -27,6 +27,7 @@ import android.webkit.WebChromeClient;
 import android.webkit.WebChromeClient.FileChooserParams;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
+import android.webkit.WebResourceError;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebResourceResponse;
 import android.webkit.WebViewClient;
@@ -54,7 +55,13 @@ public class MainActivity extends Activity {
     private static final String KEY_PENDING_URL = "pending_update_url";
     private static final String KEY_PENDING_VERSION = "pending_update_version";
 
+    /** Bundled UI shell; also the origin the remote UI is served under. */
+    private static final String BUNDLED_UI_URL =
+            "https://appassets.androidplatform.net/assets/web/index.html";
+
     private WebView webView;
+    private RemoteUiLoader remoteUiLoader;
+    private boolean bundledFallbackDone = false;
     private String pendingRoute = null;
     private boolean pageLoaded = false;
     private ValueCallback<Uri[]> fileChooserCallback = null;
@@ -106,6 +113,19 @@ public class MainActivity extends Activity {
                 .addPathHandler("/assets/", new WebViewAssetLoader.AssetsPathHandler(this))
                 .build();
 
+        // Remote UI updates: RemoteUiLoader fetches the freshest web UI from
+        // our own origin and serves it under this same appassets origin (so
+        // localStorage, the bridge and navigation are unchanged); anything it
+        // cannot provide falls through to the bundled assets below. If a
+        // critical chunk fails before the page has booted, reload once from
+        // the bundled shell instead of leaving a blank screen.
+        remoteUiLoader = new RemoteUiLoader(this, path -> runOnUiThread(() -> {
+            if (pageLoaded || bundledFallbackDone || webView == null) return;
+            bundledFallbackDone = true;
+            remoteUiLoader.forceBundled();
+            webView.loadUrl(BUNDLED_UI_URL);
+        }));
+
         webView.addJavascriptInterface(new ReminderBridge(), "AndroidReminders");
 
         webView.setDownloadListener((url, userAgent, contentDisposition, mimetype, contentLength) -> {
@@ -144,13 +164,37 @@ public class MainActivity extends Activity {
 
             @Override
             public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
-                return assetLoader.shouldInterceptRequest(request.getUrl());
+                Uri uri = request.getUrl();
+                if ("https".equals(uri.getScheme())
+                        && "appassets.androidplatform.net".equals(uri.getHost())) {
+                    WebResourceResponse remote = remoteUiLoader.handle(uri.getPath());
+                    if (remote != null) return remote;
+                }
+                return assetLoader.shouldInterceptRequest(uri);
+            }
+
+            @Override
+            public void onPageStarted(WebView view, String url, android.graphics.Bitmap favicon) {
+                pageLoaded = false;
             }
 
             @Override
             public void onPageFinished(WebView view, String url) {
                 pageLoaded = true;
                 openPendingRoute();
+            }
+
+            @Override
+            public void onReceivedError(WebView view, WebResourceRequest request,
+                                        WebResourceError error) {
+                // Main-frame failure before boot (e.g. the bundled shell
+                // itself errored): one bundled reload, never a loop.
+                if (request.isForMainFrame() && !pageLoaded && !bundledFallbackDone
+                        && remoteUiLoader.source() != RemoteUiLoader.Source.BUNDLED) {
+                    bundledFallbackDone = true;
+                    remoteUiLoader.forceBundled();
+                    view.loadUrl(BUNDLED_UI_URL);
+                }
             }
         });
         webView.setWebChromeClient(new WebChromeClient() {
@@ -171,7 +215,7 @@ public class MainActivity extends Activity {
             }
         });
 
-        webView.loadUrl("https://appassets.androidplatform.net/assets/web/index.html");
+        webView.loadUrl(BUNDLED_UI_URL);
 
         // Request required permissions upfront once, on first launch.
         requestUpfrontPermissions();
@@ -773,6 +817,15 @@ public class MainActivity extends Activity {
         return true;
     }
 
+    private String appVersionName() {
+        try {
+            String name = getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
+            return name == null ? "" : name;
+        } catch (Exception ignored) {
+            return "";
+        }
+    }
+
     private void setBarsColor(String color) {
         try {
             int parsed = Color.parseColor(color);
@@ -1070,6 +1123,22 @@ public class MainActivity extends Activity {
         @JavascriptInterface
         public String playerDiagnostics() {
             return MainActivity.this.playerDiagnosticsJson();
+        }
+
+        /** Where the running web UI came from (remote/cached/bundled) plus
+         * the Android shell version, so Settings can show version skew. */
+        @JavascriptInterface
+        public String uiSourceInfo() {
+            try {
+                JSONObject out = new JSONObject();
+                out.put("source", remoteUiLoader.source().name()
+                        .toLowerCase(java.util.Locale.ROOT));
+                out.put("appVersion", appVersionName());
+                out.put("fetchedAt", remoteUiLoader.sourceFetchedAt());
+                return out.toString();
+            } catch (Exception ignored) {
+                return "{\"source\":\"bundled\",\"appVersion\":\"\",\"fetchedAt\":0}";
+            }
         }
 
         @JavascriptInterface

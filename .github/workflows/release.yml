@@ -137,11 +137,17 @@ jobs:
             fi
           done
           # 4. Download-panel source buttons must be in the bundled web UI
-          # (the app loads bundled assets, not the live web; a stale bundle
-          # would silently hide them, as happened after v1.25.0).
+          # (since v1.26.0 the app loads the live web UI first, but the
+          # bundled copy is the offline fallback; a stale bundle would
+          # silently hide them offline, as happened after v1.25.0).
           BTN=$(unzip -p "$APK" "assets/web/assets/index-*.js" | grep -ac "جستجو در دنیای سریال" || true)
           if [ "$BTN" = "0" ]; then
             echo "::error::Bundled web UI missing Donyaye Serial button - stale web assets!"; exit 1
+          fi
+          # 5. Remote-UI loader must be in the shell (v1.26.0+): without it
+          # the app would silently stay on the bundled UI forever.
+          if ! unzip -p "$APK" "classes*.dex" | grep -aq "uiSourceInfo"; then
+            echo "::error::RemoteUiLoader missing from APK dex!"; exit 1
           fi
           echo "✅ APK verification passed"
 
