@@ -12,6 +12,7 @@ import {
 } from "../lib/movies";
 import { JalaliSpans } from "./DateChip";
 import { MoviePoster } from "./MoviePoster";
+import { AvailabilityBadgeRow, AvailabilityBadges } from "./AvailabilityBadges";
 
 interface MovieCardProps {
   movie: Movie;
@@ -126,6 +127,7 @@ export function MovieCard({ movie, tab, favorite, onToggleFavorite }: MovieCardP
         <p className="truncate text-caption text-muted" dir="auto">
           {genres.length ? genres.join(" · ") : movie.originalTitle ?? "—"}
         </p>
+        <AvailabilityBadgeRow type="movie" id={movie.id} />
         <div className="mt-auto flex items-center justify-between gap-1 border-t border-white/6 pt-1.5">
           <JalaliSpans stamp={date} className="text-caption font-medium text-ink-200" />
           {stage === "quality" && movie.releaseKind === "digital" ? (
@@ -174,6 +176,7 @@ export function MovieRow({
           <span className={`shrink-0 rounded-full px-1.5 py-0.5 text-micro font-semibold ${badge.className}`}>
             {badge.label}
           </span>
+          <AvailabilityBadges type="movie" id={movie.id} />
         </div>
         <p className="mt-0.5 truncate text-caption text-muted" dir="auto">
           {genres.length ? genres.join(" · ") : movie.originalTitle ?? "—"}

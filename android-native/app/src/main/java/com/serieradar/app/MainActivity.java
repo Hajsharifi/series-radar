@@ -756,6 +756,24 @@ public class MainActivity extends Activity {
         }
 
         @JavascriptInterface
+        public void syncAvailabilityWatchlist(String payload) {
+            AvailabilityScheduler.sync(getApplicationContext(), payload);
+            // Check right away when the followed list changes, so a newly
+            // followed series does not wait up to an hour (throttled to 30s).
+            AvailabilityScheduler.triggerNow(getApplicationContext());
+        }
+
+        @JavascriptInterface
+        public String availabilityStatus() {
+            return AvailabilityScheduler.statusJson(getApplicationContext());
+        }
+
+        @JavascriptInterface
+        public void checkAvailabilityNow() {
+            AvailabilityScheduler.triggerNow(getApplicationContext());
+        }
+
+        @JavascriptInterface
         public void requestNotificationPermission() {
             requestNotificationPermissionInternal();
         }

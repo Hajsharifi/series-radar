@@ -426,3 +426,23 @@ def test_tv_discover(api):
 def test_not_found(api):
     status, data = _get(api, "/api/nope")
     assert status == 404
+
+def test_availability_endpoint(api, monkeypatch):
+    seen = {}
+
+    def fake_get_availability(items):
+        seen["items"] = items
+        return {"items": [{"type": t, "tmdbId": i, "status": "ok",
+                            "dub": True, "sub": False, "latestEpisode": None,
+                            "checkedAt": "2026-12-27T00:00:00Z"}
+                           for t, i in items]}
+
+    monkeypatch.setattr(handler_mod, "get_availability", fake_get_availability)
+    status, data = _get(api, "/api/availability?items=tv:95396,movie:693134,bogus")
+    assert status == 200
+    assert seen["items"] == [("tv", 95396), ("movie", 693134)]
+    assert data["items"][0]["dub"] is True
+    status, data = _get(api, "/api/availability")
+    assert status == 400
+    status, data = _get(api, "/api/availability?items=nope")
+    assert status == 400

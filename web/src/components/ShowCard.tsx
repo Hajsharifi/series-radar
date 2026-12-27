@@ -7,6 +7,7 @@ import { showEventKind } from "../lib/show-event";
 import { countdownLabel, tehranClock, toPersianDigits } from "../lib/date";
 import { Poster } from "./Poster";
 import { JalaliSpans } from "./DateChip";
+import { AvailabilityBadgeRow, AvailabilityBadges } from "./AvailabilityBadges";
 
 interface ShowCardProps {
   show: Show;
@@ -69,6 +70,7 @@ function ShowCardInner({ show, favorite, onToggleFavorite }: ShowCardProps) {
         {show.originalTitle && show.originalTitle !== show.title && (
           <p className="-mt-1 truncate text-micro text-muted" dir="auto">{show.originalTitle}</p>
         )}
+        <AvailabilityBadgeRow type="tv" id={show.id} enabled={show.source !== "tvmaze"} />
 
         <div className="flex items-center justify-between gap-1 text-caption text-muted" dir="rtl">
           <span className="truncate">{show.network ?? show.networkNames?.[0] ?? "—"}</span>
@@ -148,8 +150,9 @@ function ShowRowInner({ show, favorite, onToggleFavorite }: ShowCardProps) {
             <span className="mr-1 inline-flex items-center gap-1 text-brand"><Star className="h-3 w-3" fill="currentColor" strokeWidth={0} /> {toPersianDigits(show.rating.toFixed(1))}</span>
           ) : null}
         </p>
-        <div className="mt-0.5 text-caption text-ink-300">
+        <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-caption text-ink-300">
           {show.airstamp ? <JalaliSpans stamp={show.airstamp} /> : <span>در حال پخش</span>}
+          <AvailabilityBadges type="tv" id={show.id} enabled={show.source !== "tvmaze"} />
         </div>
       </div>
       <button

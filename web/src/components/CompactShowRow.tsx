@@ -4,6 +4,7 @@ import { memo, type MemoExoticComponent } from "react";
 import type { Show } from "../types";
 import { jalaliFromStamp, tehranClock, toPersianDigits } from "../lib/date";
 import { showEventKind } from "../lib/show-event";
+import { AvailabilityBadges } from "./AvailabilityBadges";
 
 interface CompactShowRowProps {
   show: Show;
@@ -28,9 +29,12 @@ function CompactShowRowInner({ show, favorite, onToggleFavorite }: CompactShowRo
   return (
     <div className="flex items-center gap-2 rounded-control border border-edge/10 bg-panel/80 px-2.5 py-1.5">
       <Link to={detailPath} className="sr-no-tap min-w-0 flex-1">
-        <p className="truncate text-body font-semibold text-white" dir="auto">
-          {show.title}
-        </p>
+        <div className="flex flex-wrap items-center gap-1.5">
+          <p className="truncate text-body font-semibold text-white" dir="auto">
+            {show.title}
+          </p>
+          <AvailabilityBadges type="tv" id={show.id} enabled={show.source !== "tvmaze"} />
+        </div>
         <p className="mt-0.5 truncate text-caption text-muted" dir="rtl">
           {[
             show.network ?? show.networkNames?.[0] ?? "—",

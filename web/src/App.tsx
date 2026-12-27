@@ -4,6 +4,7 @@ import { QueryClientProvider } from '@tanstack/react-query';
 import { ScheduleProvider } from "./hooks/ScheduleContext";
 import { NativeReminders } from "./components/NativeReminders";
 import { DownloadsWatchlist } from "./components/DownloadsWatchlist";
+import { AvailabilityWatchlist } from "./components/AvailabilityWatchlist";
 import { Layout } from "./components/Layout";
 import { queryClient } from "./lib/queryClient";
 import { Loader } from "./components/Loader";
@@ -40,6 +41,7 @@ export default function App() {
       <ScheduleProvider>
         <NativeReminders />
         <DownloadsWatchlist />
+        <AvailabilityWatchlist />
         <HashRouter>
           <Suspense fallback={<Loader />}>
             <Routes>

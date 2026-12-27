@@ -36,7 +36,7 @@ from .downloads import MAX_KEYS, match_downloads
 from .http import localized_collection, tmdb_get
 from .metrics import inc_error, inc_request, observe_latency, snapshot
 from .people import person_detail
-from .sources import get_sources
+from .sources import get_availability, get_sources, parse_availability_items
 from .site_showcase import (
     fetch_poster_image,
     fetch_showcase,
@@ -183,6 +183,15 @@ class Handler(BaseHTTPRequestHandler):
                     int(episode) if episode.isdigit() else 0,
                     force,
                 ))
+            if path == "/api/availability":
+                # Batch dub/sub badges: items=tv:123,movie:456 (bounded,
+                # validated, per-item cached server-side). A CCloud outage
+                # yields status=error items, never a failed list.
+                items = parse_availability_items((query.get("items") or [""])[0])
+                if not items:
+                    return self.send_json(
+                        {"error": "items=tv:<id>,movie:<id> required"}, 400)
+                return self.send_json(get_availability(items))
             if path == "/api/metrics":
                 if not self._metrics_allowed():
                     return self.send_json({"error": "unauthorized"}, 401)

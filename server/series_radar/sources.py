@@ -18,10 +18,12 @@ returns both sections, each with its own status.
 """
 
 import concurrent.futures
+import datetime as dt
 import hashlib
 import json
 import os
 import re
+import time
 import urllib.parse
 import urllib.request
 
@@ -29,9 +31,25 @@ from .cache import cache_get, cache_put
 from .config import CCLOUD_API_KEY, TORRENTIO_BASE
 from .http import tmdb_get
 
-__all__ = ["get_sources", "ccloud_items", "torrentio_items", "build_magnet"]
+__all__ = [
+    "get_sources", "ccloud_items", "torrentio_items", "build_magnet",
+    "get_availability", "parse_availability_items", "ccloud_availability",
+]
 
 SOURCES_CACHE_TTL = 30 * 60
+# Batch dub/sub availability for title cards. Availability changes slowly, so
+# positives are cached for a day and negatives for six hours; a series whose
+# latest episode aired recently but is not (fully) in CCloud yet is rechecked
+# hourly, which is what makes the new-episode alert timely. Errors are only
+# remembered for five minutes so a CCloud outage is neither hammered nor
+# sticky.
+AVAILABILITY_MAX_ITEMS = 60
+AVAILABILITY_WORKERS = 4
+AVAILABILITY_POSITIVE_TTL = 24 * 3600
+AVAILABILITY_NEGATIVE_TTL = 6 * 3600
+AVAILABILITY_RECENT_TTL = 3600
+AVAILABILITY_ERROR_TTL = 5 * 60
+AVAILABILITY_RECENT_DAYS = 10
 CCLOUD_HOSTS = (
     "https://server-hi-speed-iran.info",
     "https://hostinnegar.com",
@@ -212,12 +230,16 @@ def season_number_from_title(title):
     return 0
 
 
-def _season_index_files(series_id, season, episode, fetch):
-    """Fallback: seasons grouped as «فصل اول 720 زیرنویس» with episode lists."""
+def _season_pools(series_id, fetch):
     try:
-        pools = fetch("/api/season/by/serie/%d/%s/" % (int(series_id or 0), _ccloud_key()))
+        return fetch("/api/season/by/serie/%d/%s/" % (int(series_id or 0), _ccloud_key())) or []
     except Exception:
         return []
+
+
+def _season_index_files(series_id, season, episode, fetch):
+    """Fallback: seasons grouped as «فصل اول 720 زیرنویس» with episode lists."""
+    pools = _season_pools(series_id, fetch)
     for pool in pools or []:
         if not isinstance(pool, dict) or season_number_from_title(pool.get("title")) != season:
             continue
@@ -263,6 +285,78 @@ def ccloud_items(title, year, media_type, season=0, episode=0, fetch=None):
             unique.append(item)
     unique.sort(key=lambda i: (QUALITY_ORDER.get(i["quality"], 9), 0 if i["kind"] == "dub" else 1))
     return unique[:MAX_CLOUD_ITEMS]
+
+
+def _matched_posters(title, year, media_type, fetch):
+    want_type = "serie" if media_type == "tv" else "movie"
+    search = fetch("/api/search/%s/%s/" % (urllib.parse.quote(title), _ccloud_key()))
+    return rank_posters((search or {}).get("posters"), title, year, want_type)
+
+
+def _kinds_of(sources):
+    """(dub, softsub) among valid direct files; trailers never count."""
+    dub = sub = False
+    for source in sources or []:
+        item = _to_direct_item(source)
+        if not item:
+            continue
+        dub = dub or item["kind"] == "dub"
+        sub = sub or item["kind"] == "softsub"
+    return dub, sub
+
+
+def ccloud_availability(title, year, media_type, latest=None, fetch=None):
+    """Dub/sub presence for one title, without listing any files.
+
+    Card badges are title-level: for a series they mean CCloud carries dubbed
+    and/or soft-subtitled episodes of it (any episode in the matched
+    catalogue entries), so a badge does not flicker off while the newest
+    episode is still being added. ``latest`` ({"season", "episode"}) adds the
+    precise per-episode answer the new-episode alert needs. Dub and sub
+    releases are sometimes separate catalogue entries, so the top matched
+    posters are unioned instead of stopping at the first one with files.
+    """
+    if not _ccloud_key():
+        raise RuntimeError("CCLOUD_API_KEY is not configured")
+    fetch = fetch or ccloud_get
+    dub = sub = False
+    latest_dub = latest_sub = False
+    season = int((latest or {}).get("season") or 0)
+    episode = int((latest or {}).get("episode") or 0)
+    for poster in _matched_posters(title, year, media_type, fetch)[:3]:
+        files = poster.get("sources") or []
+        if files:
+            found_dub, found_sub = _kinds_of(files)
+            dub, sub = dub or found_dub, sub or found_sub
+            if media_type == "tv" and season and episode:
+                episode_dub, episode_sub = _kinds_of(episode_files(poster, season, episode))
+                if not (episode_dub or episode_sub):
+                    episode_dub, episode_sub = _kinds_of(
+                        _season_index_files(poster.get("id"), season, episode, fetch)
+                    )
+                latest_dub = latest_dub or episode_dub
+                latest_sub = latest_sub or episode_sub
+        elif media_type == "tv":
+            # Season-index layout: pool titles carry the kind («فصل اول 720
+            # زیرنویس»), episode entries carry the files.
+            for pool in _season_pools(poster.get("id"), fetch):
+                if not isinstance(pool, dict):
+                    continue
+                kind = _kind_of(pool.get("title"))
+                dub = dub or kind == "dub"
+                sub = sub or kind == "softsub"
+            if season and episode:
+                episode_dub, episode_sub = _kinds_of(
+                    _season_index_files(poster.get("id"), season, episode, fetch)
+                )
+                latest_dub = latest_dub or episode_dub
+                latest_sub = latest_sub or episode_sub
+    return {
+        "dub": dub,
+        "sub": sub,
+        "latestDub": latest_dub,
+        "latestSub": latest_sub,
+    }
 
 
 # --------------------------------------------------------------------------
@@ -370,18 +464,28 @@ def _resolve_title(media_type, tmdb_id):
     detail = tmdb_get(
         "/%s/%d" % (media_type, tmdb_id),
         {"language": "en-US", "append_to_response": "external_ids"},
-        cache_ttl=86400,
+        # 3h, not a day: last_episode_to_air drives the new-episode alert.
+        cache_ttl=3 * 3600,
     )
     title = detail.get("title") or detail.get("name") or ""
     original = detail.get("original_title") or detail.get("original_name") or ""
     date = detail.get("release_date") or detail.get("first_air_date") or ""
     year_match = re.match(r"(\d{4})", str(date))
     imdb_id = (detail.get("external_ids") or {}).get("imdb_id") or detail.get("imdb_id") or ""
+    last = detail.get("last_episode_to_air") or {}
+    latest = None
+    if media_type == "tv" and last.get("season_number") and last.get("episode_number"):
+        latest = {
+            "season": int(last["season_number"]),
+            "episode": int(last["episode_number"]),
+            "airDate": last.get("air_date") or None,
+        }
     return {
         "title": original or title,
         "displayTitle": title,
         "year": int(year_match.group(1)) if year_match else 0,
         "imdbId": imdb_id,
+        "latestEpisode": latest,
     }
 
 
@@ -430,3 +534,105 @@ def get_sources(media_type, tmdb_id, season=0, episode=0, force=False):
     if ccloud["status"] != "error" or torrentio["status"] != "error":
         cache_put(cache_key, payload)
     return payload
+
+
+# --------------------------------------------------------------------------
+# Batch availability (card badges + new-episode alerts)
+# --------------------------------------------------------------------------
+
+def parse_availability_items(raw):
+    """Parse ``tv:123,movie:456`` into a bounded, deduped [(type, id)] list.
+
+    Invalid entries are skipped, never fatal: a malformed card id must not
+    break a whole list. The cap keeps one request from fanning out into an
+    unbounded number of CCloud searches.
+    """
+    items = []
+    seen = set()
+    for part in str(raw or "").split(","):
+        match = re.fullmatch(r"\s*(movie|tv):(\d{1,10})\s*", part)
+        if not match:
+            continue
+        item = (match.group(1), int(match.group(2)))
+        if item[1] <= 0 or item in seen:
+            continue
+        seen.add(item)
+        items.append(item)
+        if len(items) >= AVAILABILITY_MAX_ITEMS:
+            break
+    return items
+
+
+def _availability_ttl(entry, now):
+    if entry.get("status") == "error":
+        return AVAILABILITY_ERROR_TTL
+    latest = entry.get("latestEpisode") or {}
+    air_date = latest.get("airDate")
+    if air_date and not (latest.get("dub") and latest.get("sub")):
+        try:
+            aired = dt.date.fromisoformat(str(air_date)[:10])
+        except ValueError:
+            aired = None
+        if aired is not None:
+            age_days = (dt.datetime.fromtimestamp(now, dt.timezone.utc).date() - aired).days
+            if -1 <= age_days <= AVAILABILITY_RECENT_DAYS:
+                return AVAILABILITY_RECENT_TTL
+    if entry.get("dub") or entry.get("sub"):
+        return AVAILABILITY_POSITIVE_TTL
+    return AVAILABILITY_NEGATIVE_TTL
+
+
+def _availability_one(media_type, tmdb_id):
+    cache_key = "availability_v1_%s_%d" % (media_type, tmdb_id)
+    now = time.time()
+    cached = cache_get(cache_key, AVAILABILITY_POSITIVE_TTL)
+    if isinstance(cached, dict) and cached.get("checkedEpoch"):
+        if now - float(cached["checkedEpoch"]) <= _availability_ttl(cached, now):
+            return cached
+    latest = None
+    try:
+        meta = _resolve_title(media_type, tmdb_id)
+        latest = meta.get("latestEpisode")
+        found = ccloud_availability(meta["title"], meta["year"], media_type, latest)
+        entry = {
+            "type": media_type,
+            "tmdbId": tmdb_id,
+            "status": "ok",
+            "dub": bool(found["dub"]),
+            "sub": bool(found["sub"]),
+            "latestEpisode": (
+                dict(latest, dub=bool(found["latestDub"]), sub=bool(found["latestSub"]))
+                if latest else None
+            ),
+        }
+    except Exception:  # noqa: BLE001 - badges degrade to absent, lists never break
+        entry = {
+            "type": media_type,
+            "tmdbId": tmdb_id,
+            "status": "error",
+            "dub": False,
+            "sub": False,
+            "latestEpisode": dict(latest, dub=False, sub=False) if latest else None,
+        }
+    entry["checkedEpoch"] = now
+    entry["checkedAt"] = dt.datetime.fromtimestamp(now, dt.timezone.utc).isoformat().replace("+00:00", "Z")
+    try:
+        cache_put(cache_key, entry)
+    except Exception:
+        pass
+    return entry
+
+
+def get_availability(items):
+    """Availability for a bounded [(type, tmdb_id)] list, order preserved.
+
+    CCloud is checked with a small worker pool and every answer is disk
+    cached (see the TTL constants), so rendering a screen of cards costs at
+    most one batched request and usually none upstream.
+    """
+    unique = list(dict.fromkeys(items))[:AVAILABILITY_MAX_ITEMS]
+    if not unique:
+        return {"items": []}
+    with concurrent.futures.ThreadPoolExecutor(max_workers=AVAILABILITY_WORKERS) as pool:
+        results = list(pool.map(lambda item: _availability_one(*item), unique))
+    return {"items": results}

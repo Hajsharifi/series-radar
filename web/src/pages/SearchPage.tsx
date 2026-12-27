@@ -18,6 +18,7 @@ import { useSearchHistory } from "../lib/searchHistory";
 import { useMovieCatalog } from "../hooks/useMovies";
 import { movieStage, movieStageLabel, tehranTodayISO } from "../lib/movies";
 import type { Movie } from "../types";
+import { AvailabilityBadgeRow } from "../components/AvailabilityBadges";
 
 export default function SearchPage() {
   const [searchParams, setSearchParams] = useSearchParams();
@@ -370,6 +371,7 @@ function SearchResultCard({ item, byId }: { item: SearchResult; byId: Map<number
               {item.overview}
             </p>
           )}
+          <AvailabilityBadgeRow type={isTV ? "tv" : "movie"} id={item.id} />
           <div className="mt-auto flex items-center justify-between gap-1 pt-1 text-micro text-muted">
             <span className="truncate">{genreNames || "—"}</span>
             {date && <span className="shrink-0 tabular-nums">{jalaliFromDay(date)}</span>}

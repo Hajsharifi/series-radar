@@ -8,9 +8,11 @@ import { leadHoursLabel, relativeSyncLabel, reminderWindowNote, toPersianDigits 
 import { LEAD_OPTIONS, getSettings, setDefaultLeadHours, setQuietHours } from "../lib/settings";
 import { SCHEDULE_FULL_REFRESH_HOURS } from "../lib/tvmaze";
 import {
+  checkAvailabilityNow,
   checkDownloadLinksNow,
   checkMovieWatchlistNow,
   downloadAndInstallApk,
+  getAvailabilityCheckStatus,
   getDownloadCheckStatus,
   getBackgroundCheckStatus,
   getPlayerDiagnostics,
@@ -55,6 +57,7 @@ export function SettingsPage() {
   const [bgCheck, setBgCheck] = useState(() => getBackgroundCheckStatus());
   const [playerDiag] = useState(() => getPlayerDiagnostics());
   const [dlCheck, setDlCheck] = useState(() => getDownloadCheckStatus());
+  const [avCheck, setAvCheck] = useState(() => getAvailabilityCheckStatus());
 
   usePullToRefresh(() => schedule.refresh(), { threshold: 80 });
 
@@ -62,6 +65,7 @@ export function SettingsPage() {
     const sync = () => {
       setBgCheck(getBackgroundCheckStatus());
       setDlCheck(getDownloadCheckStatus());
+      setAvCheck(getAvailabilityCheckStatus());
     };
     sync();
     document.addEventListener("visibilitychange", sync);
@@ -402,6 +406,43 @@ export function SettingsPage() {
             className="mt-3 rounded-lg border border-white/10 bg-white/5 px-3.5 py-2 text-xs text-ink-200 active:bg-white/10"
           >
             بررسی لینکها همین حالا
+          </button>
+        </section>
+      )}
+
+      {isNativeApp() && (
+        <section className="rounded-card border border-edge/10 bg-panel/70 p-4">
+          <h2 className="mb-2 text-sm font-bold text-white">هشدار دوبله و زیرنویس قسمت جدید</h2>
+          <p className="mb-1 text-caption leading-relaxed text-muted">
+            سریال‌های ستاره‌شده هر ۱ ساعت یکبار چک می‌شوند؛ وقتی قسمت جدیدی پخش شده و نسخهٔ
+            دوبله یا زیرنویس‌چسبیده‌اش آماده باشد، فقط یکبار برای همان قسمت اعلان می‌آید.
+            بج‌های «دوبله» و «زیرنویس‌چسبیده» روی کارت‌ها هم از همین منبع می‌آیند.
+          </p>
+          <Row
+            label="آخرین بررسی"
+            value={
+              avCheck?.lastCheck
+                ? relativeSyncLabel(new Date(avCheck.lastCheck).toISOString())
+                : "هنوز انجام نشده"
+            }
+          />
+          <Row label="نتیجهٔ آخرین بررسی" value={!avCheck?.lastCheck ? "—" : avCheck.lastOk ? "موفق" : "ناموفق (اتصال)"} />
+          <Row label="سریال‌های تحت بررسی" value={`${toPersianDigits(avCheck?.watched ?? 0)} سریال`} />
+          {!avCheck?.armed && (
+            <p className="mt-2 text-caption text-muted">
+              با ستاره‌زدن یک سریال، هشدار دوبله و زیرنویس هم فعال می‌شود.
+            </p>
+          )}
+          <button
+            type="button"
+            onClick={() => {
+              checkAvailabilityNow();
+              setMessage("درخواست بررسی ارسال شد؛ چند ثانیه بعد دوباره نگاه کنید.");
+              window.setTimeout(() => setAvCheck(getAvailabilityCheckStatus()), 2500);
+            }}
+            className="mt-3 rounded-lg border border-white/10 bg-white/5 px-3.5 py-2 text-xs text-ink-200 active:bg-white/10"
+          >
+            بررسی دوبله و زیرنویس همین حالا
           </button>
         </section>
       )}

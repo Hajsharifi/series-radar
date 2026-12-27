@@ -21,6 +21,9 @@ interface AndroidReminderBridge {
   syncDownloadWatchlist?(json: string): void;
   downloadLinksStatus?(): string;
   checkDownloadLinksNow?(): void;
+  syncAvailabilityWatchlist?(json: string): void;
+  availabilityStatus?(): string;
+  checkAvailabilityNow?(): void;
   openExternal?(url: string): void;
   playInMxPlayer?(url: string, title: string): void;
   playerDiagnostics?(): string;
@@ -311,6 +314,64 @@ export function checkDownloadLinksNow(): void {
   if (!isNativeApp()) return;
   try {
     window.AndroidReminders?.checkDownloadLinksNow?.();
+  } catch {
+    /* ignore */
+  }
+}
+
+/** A followed (starred) TMDB series handed to the dub/sub alert checker. */
+export interface AvailabilityWatchItem {
+  id: number;
+  title: string;
+}
+
+export function syncAvailabilityWatchlist(
+  items: AvailabilityWatchItem[],
+  quiet?: DownloadQuietSettings,
+): void {
+  if (!isNativeApp()) return;
+  try {
+    window.AndroidReminders?.syncAvailabilityWatchlist?.(JSON.stringify({
+      items,
+      quiet: quiet ?? { enabled: false, start: "23:00", end: "07:00" },
+    }));
+  } catch {
+    /* bridge must never break the UI */
+  }
+}
+
+export interface AvailabilityCheckStatus {
+  lastCheck: number;
+  lastOk: boolean;
+  watched: number;
+  armed: boolean;
+  notified: number;
+}
+
+/** Status of the hourly dub/sub new-episode checker. */
+export function getAvailabilityCheckStatus(): AvailabilityCheckStatus | null {
+  if (!isNativeApp()) return null;
+  try {
+    const raw = window.AndroidReminders?.availabilityStatus?.();
+    if (!raw) return null;
+    const value = JSON.parse(raw) as Partial<AvailabilityCheckStatus>;
+    return {
+      lastCheck: Number(value.lastCheck) || 0,
+      lastOk: Boolean(value.lastOk),
+      watched: Number(value.watched) || 0,
+      armed: Boolean(value.armed),
+      notified: Number(value.notified) || 0,
+    };
+  } catch {
+    return null;
+  }
+}
+
+/** Asks the dub/sub checker to run now (throttled natively). */
+export function checkAvailabilityNow(): void {
+  if (!isNativeApp()) return;
+  try {
+    window.AndroidReminders?.checkAvailabilityNow?.();
   } catch {
     /* ignore */
   }

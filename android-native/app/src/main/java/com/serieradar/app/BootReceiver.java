@@ -16,6 +16,7 @@ public class BootReceiver extends BroadcastReceiver {
             ReminderScheduler.rescheduleAll(context);
             WatchlistScheduler.armIfNeeded(context);
             DownloadsScheduler.armIfNeeded(context);
+            AvailabilityScheduler.armIfNeeded(context);
         }
     }
 }
