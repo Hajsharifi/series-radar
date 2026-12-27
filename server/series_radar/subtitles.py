@@ -215,9 +215,16 @@ def parse_subdl(payload, media_type, season=0, episode=0):
     for row in (payload or {}).get("subtitles") or []:
         if not isinstance(row, dict):
             continue
-        if str(row.get("lang") or "").upper() not in ("FA", "PER", "FAS"):
+        # Real API shape: language="FA", lang="Farsi_Persian" (older docs
+        # showed lang="FA"). Accept either field.
+        lang_code = str(row.get("language") or "").upper()
+        lang_name = str(row.get("lang") or "").upper()
+        if lang_code not in ("FA", "PER", "FAS") and \
+                lang_name not in ("FA", "PER", "FAS", "FARSI_PERSIAN", "PERSIAN", "FARSI"):
             continue
-        path = str(row.get("url") or "").strip()
+        # Strip the query: SubDL embeds ?api_key=... in download URLs and
+        # the file downloads fine without it; never cache the key on disk.
+        path = str(row.get("url") or "").strip().split("?")[0]
         if not path:
             continue
         download = path if path.startswith("http") else "https://dl.subdl.com" + (
@@ -303,7 +310,22 @@ def rank_subtitles(items, release_hint=""):
                           -(item.get("downloads") or 0),
                           item.get("filename") or ""),
     )
-    return ranked[:MAX_ITEMS]
+    top = ranked[:MAX_ITEMS]
+    # SubDL rows carry no download counts, so pure score ranking buries
+    # every one of them under OpenSubtitles whenever that source is rich.
+    # Reserve a few slots for the best of each other provider so the
+    # alternatives list really offers a second source.
+    reserved = []
+    for provider in ("subdl", "stremio"):
+        best = [i for i in ranked if i.get("provider") == provider][:5]
+        reserved.extend(i for i in best if i not in top)
+    if reserved:
+        keep = top[:MAX_ITEMS - len(reserved)]
+        top = sorted(keep + reserved,
+                     key=lambda item: (-subtitle_score(item, release_hint),
+                                       -(item.get("downloads") or 0),
+                                       item.get("filename") or ""))
+    return top
 
 
 def _merge(items):

@@ -76,10 +76,14 @@ def test_parse_tv_episode_mismatch_dropped():
 
 def test_parse_subdl():
     payload = {"subtitles": [{
-        "lang": "FA", "release_name": "Dune.Part.Two.2024.BluRay",
-        "name": "Dune.fa.srt", "url": "/subtitle/abc.zip", "downloads": 42,
+        # Real SubDL API shape (verified live 2026-12-27).
+        "language": "FA", "lang": "Farsi_Persian",
+        "release_name": "Dune.Part.Two.2024.BluRay",
+        "name": "Dune.fa.zip", "url": "/subtitle/abc.zip?api_key=SECRET",
+        "downloads": 42,
     }, {
-        "lang": "EN", "release_name": "Dune", "name": "Dune.en.srt",
+        "language": "EN", "lang": "English",
+        "release_name": "Dune", "name": "Dune.en.srt",
         "url": "/subtitle/def.zip",
     }]}
     items = subs.parse_subdl(payload, "movie")
@@ -219,3 +223,17 @@ def test_get_subtitle_file_resolves_id_through_search(monkeypatch):
         subs.get_subtitle_file(
             "movie", 693134, 0, 0, "os:999",
             fetchers=_fake_fetchers(), download=download)
+
+
+def test_ranking_reserves_slots_for_subdl():
+    os_items = [dict(subs.parse_opensubtitles(LEGACY, "movie")[0],
+                     id="os:%d" % n, _fileId=str(n), downloads=9000 - n)
+                for n in range(25)]
+    subdl_items = subs.parse_subdl({"subtitles": [{
+        "language": "FA", "lang": "Farsi_Persian",
+        "release_name": "Dune.Part.Two.2024.BluRay",
+        "name": "Dune.fa.zip", "url": "/subtitle/abc.zip",
+    }]}, "movie")
+    ranked = subs.rank_subtitles(os_items + subdl_items)
+    assert len(ranked) == subs.MAX_ITEMS
+    assert any(i["provider"] == "subdl" for i in ranked)
