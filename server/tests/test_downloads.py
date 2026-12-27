@@ -562,3 +562,63 @@ def test_player_data_html_boxes(monkeypatch):
     groups = dl._player_data_to_groups({"html": html}, "movie")
     assert groups and groups[0]["kind"] == "dubbled"
     assert groups[0]["items"][0]["links"][0]["url"].endswith(".mkv")
+
+
+BIO_HTML = (
+    "<div class=\"tgme_page_description\" dir=\"auto\">"
+    "آخرین آدرس سایت:<br/>donyayeserial-new1.top<br/><br/>"
+    "ربات دریافت لینک دانلود:<br/>"
+    "<a href=\"https://t.me/donyayeserialbot\">@donyayeserialbot</a><br/><br/>"
+    "پشتیبانی:<br/>"
+    "<a href=\"https://t.me/donyaye_serial_support\">@donyaye_serial_support</a></div>"
+)
+
+
+def test_parse_donyaye_bio_current_format():
+    assert dl.parse_donyaye_bio(BIO_HTML) == "https://donyayeserial-new1.top"
+
+
+def test_parse_donyaye_bio_tolerates_url_and_rotation():
+    html = BIO_HTML.replace("donyayeserial-new1.top",
+                            "https://www.donyayeserial-new7.site/")
+    assert dl.parse_donyaye_bio(html) == "https://www.donyayeserial-new7.site"
+    # No label: first plausible non-telegram host wins.
+    html = "<div class=\"tgme_page_description\">serialblog2.top @donyayeserialbot</div>"
+    assert dl.parse_donyaye_bio(html) == "https://serialblog2.top"
+    assert dl.parse_donyaye_bio("<div>no address here</div>") is None
+    assert dl.parse_donyaye_bio("") is None
+
+
+def test_donyaye_base_daily_refresh_and_failsafe(monkeypatch):
+    store = {}
+    monkeypatch.setattr(dl, "cache_get",
+                        lambda key, ttl: store.get(key))
+    monkeypatch.setattr(dl, "cache_put",
+                        lambda key, data: store.__setitem__(key, data))
+    monkeypatch.setattr(dl, "_fetch_donyaye_bio", lambda: BIO_HTML)
+    monkeypatch.setattr(dl, "_donyaye_alive", lambda base: True)
+    assert dl.donyaye_base(now=1_000_000) == "https://donyayeserial-new1.top"
+    # Within a day: no refetch even if the bio changes.
+    monkeypatch.setattr(
+        dl, "_fetch_donyaye_bio",
+        lambda: BIO_HTML.replace("new1.top", "new9.top"))
+    assert dl.donyaye_base(now=1_000_000 + 3600) == "https://donyayeserial-new1.top"
+    # After a day: rotated domain is picked up.
+    assert dl.donyaye_base(now=1_000_000 + 25 * 3600) == "https://donyayeserial-new9.top"
+    # Fetch failure after a day: last known good is kept.
+    def boom():
+        raise OSError("down")
+    monkeypatch.setattr(dl, "_fetch_donyaye_bio", boom)
+    assert dl.donyaye_base(now=1_000_000 + 50 * 3600) == "https://donyayeserial-new9.top"
+    # Dead candidate is not trusted.
+    monkeypatch.setattr(dl, "_fetch_donyaye_bio",
+                        lambda: BIO_HTML.replace("new1.top", "dead1.top"))
+    monkeypatch.setattr(dl, "_donyaye_alive", lambda base: False)
+    assert dl.donyaye_base(now=1_000_000 + 52 * 3600) == "https://donyayeserial-new9.top"
+
+
+def test_donyaye_search_url(monkeypatch):
+    monkeypatch.setattr(dl, "donyaye_base", lambda: "https://donyayeserial-new1.top")
+    assert dl.donyaye_search_url("Dune: Part Two") == (
+        "https://donyayeserial-new1.top/?s=Dune+Part+Two")
+    assert dl.donyaye_search_url("") == "https://donyayeserial-new1.top"

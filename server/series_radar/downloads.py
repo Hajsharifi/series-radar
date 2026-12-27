@@ -18,6 +18,7 @@ import html as htmlmod
 import json
 import os
 import re
+import socket
 import sys
 import threading
 import time
@@ -38,6 +39,26 @@ SOURCE = "https://www.myf2ms.top"
 # to the client so the post opens in the phone browser, where the user
 # can pass the check / log in and reach the download box.
 MIRROR = "https://www.daneshpaz.top"
+# Donyaye Serial (دنیای سریال) rotates its domain to dodge filtering; the
+# current address is published in the bio of its Telegram channel
+# @donyayeserialtel («آخرین آدرس سایت: …»). The site itself answers this
+# server with a JS bot-wall (HTTP 418), so its download links cannot be
+# scraped server-side; instead the bio is re-read once a day and the
+# current address is handed to the client as a search link that opens in
+# the phone browser, where the check passes.
+DONYAYE_CHANNEL = "https://t.me/donyayeserialtel"
+DONYAYE_DEFAULT = "https://donyayeserial-new1.top"
+DONYAYE_STATE_KEY = "donyaye-serial:site:v1"
+DONYAYE_CHECK_INTERVAL = 24 * 3600
+DONYAYE_RETRY_INTERVAL = 3600
+_DONYAYE_LOCK = threading.Lock()
+_DONYAYE_EXCLUDED = ("t.me", "telegram.me", "telegram.org", "instagram.com",
+                     "daramet.com", "myf2ms.top", "daneshpaz.top")
+_HOST_RE = re.compile(
+    r"(?:https?://)?((?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+"
+    r"(?:top|site|online|xyz|com|org|net|ir|info|club|live|fun|store))\b",
+    re.I,
+)
 SOURCE_UA = UA + " SeriesRadar/1.0"
 TIMEOUT = 18
 MAX_KEYS = 40
@@ -198,6 +219,110 @@ def _mirror_url(url):
     if not parts.path:
         return MIRROR
     return MIRROR + parts.path
+
+
+def parse_donyaye_bio(page_html):
+    """Extract the current Donyaye Serial base URL from the channel bio.
+
+    Tolerates format drift: the domain may appear bare or as a full URL,
+    with or without the «آدرس سایت» label. Returns None when no plausible
+    candidate is present.
+    """
+    match = re.search(
+        r"tgme_page_description[^>]*>(.*?)</div>", page_html or "", re.S)
+    bio = _clean_text(match.group(1)) if match else _clean_text(page_html)
+    if not bio:
+        return None
+    # Prefer the first host mentioned after the «آدرس سایت» label.
+    label = bio.find("آدرس سایت")
+    segments = [bio[label:], bio] if label >= 0 else [bio]
+    for segment in segments:
+        for host in _HOST_RE.findall(segment):
+            host = host.lower().strip(".")
+            if any(host == bad or host.endswith("." + bad)
+                   for bad in _DONYAYE_EXCLUDED):
+                continue
+            return "https://" + host
+    return None
+
+
+def _donyaye_alive(base):
+    """A candidate is trusted only if it resolves and answers HTTP.
+
+    The bot-wall 418/403 counts as alive: it proves the domain is the
+    site's current home even though this server cannot read its pages.
+    """
+    host = urllib.parse.urlsplit(base).hostname or ""
+    try:
+        socket.getaddrinfo(host, 443, proto=socket.IPPROTO_TCP)
+    except OSError:
+        return False
+    request = urllib.request.Request(
+        base + "/", headers={"User-Agent": SOURCE_UA}, method="GET")
+    try:
+        with urllib.request.urlopen(request, timeout=10) as response:
+            return response.status < 500
+    except urllib.error.HTTPError as error:
+        return error.code < 500
+    except (urllib.error.URLError, TimeoutError, OSError):
+        return False
+
+
+def _fetch_donyaye_bio():
+    request = urllib.request.Request(
+        DONYAYE_CHANNEL,
+        headers={"User-Agent": "Mozilla/5.0 (Linux; Android 14) "
+                               "AppleWebKit/537.36 Chrome/120 Safari/537.36",
+                 "Accept-Language": "fa-IR,en;q=0.8"})
+    with urllib.request.urlopen(request, timeout=12) as response:
+        return response.read().decode("utf-8", "ignore")
+
+
+def donyaye_base(now=None):
+    """Current Donyaye Serial base URL, refreshing the bio check daily.
+
+    Fail-safe: any fetch/parse/validation failure keeps the last known
+    good address (seeded with DONYAYE_DEFAULT) and retries in an hour;
+    this must never break the downloads payload.
+    """
+    now = time.time() if now is None else now
+    state = cache_get(DONYAYE_STATE_KEY, 10 ** 9) or {}
+    base = state.get("base") or DONYAYE_DEFAULT
+    checked = state.get("checkedAt") or 0
+    interval = (DONYAYE_CHECK_INTERVAL if state.get("ok")
+                else DONYAYE_RETRY_INTERVAL)
+    if state and now - checked < interval:
+        return base
+    with _DONYAYE_LOCK:
+        state = cache_get(DONYAYE_STATE_KEY, 10 ** 9) or {}
+        base = state.get("base") or DONYAYE_DEFAULT
+        checked = state.get("checkedAt") or 0
+        interval = (DONYAYE_CHECK_INTERVAL if state.get("ok")
+                    else DONYAYE_RETRY_INTERVAL)
+        if state and now - checked < interval:
+            return base
+        ok = False
+        try:
+            candidate = parse_donyaye_bio(_fetch_donyaye_bio())
+            if candidate and _donyaye_alive(candidate):
+                base = candidate
+                ok = True
+        except Exception:
+            ok = False
+        try:
+            cache_put(DONYAYE_STATE_KEY,
+                      {"base": base, "checkedAt": now, "ok": ok})
+        except OSError:
+            pass
+        return base
+
+
+def donyaye_search_url(title):
+    query = _clean_search_query(title or "")
+    base = donyaye_base()
+    if not query:
+        return base
+    return base + "/?s=" + urllib.parse.quote_plus(query)
 
 
 def _slug(text):
@@ -844,6 +969,9 @@ def _not_found(key, meta=None, reason="no-match"):
     payload = {"key": key, "status": "none", "checkedAt": _now(), "reason": reason}
     if meta:
         payload["query"] = [meta.get("title"), meta.get("original")]
+        title = meta.get("original") or meta.get("title")
+        if title:
+            payload["donyayeUrl"] = donyaye_search_url(title)
     return payload
 
 
@@ -1044,7 +1172,8 @@ def _payload_from_candidates(candidates, spec, names, meta, key, refresh, deadli
                 "key": key, "status": "found", "checkedAt": _now(),
                 "source": {"kind": "movie", "title": meta["title"] or meta["original"],
                            "url": candidate["url"],
-                           "mirrorUrl": _mirror_url(candidate["url"])},
+                           "mirrorUrl": _mirror_url(candidate["url"]),
+                       "donyayeUrl": donyaye_search_url(meta["original"] or meta["title"])},
                 "groups": groups,
                 "qualityReleased": has_good_quality_movie(groups),
             }
@@ -1059,7 +1188,8 @@ def _payload_from_candidates(candidates, spec, names, meta, key, refresh, deadli
             "key": key, "status": "found", "checkedAt": _now(),
             "source": {"kind": "series", "title": meta["title"] or meta["original"],
                        "url": candidate["url"],
-                       "mirrorUrl": _mirror_url(candidate["url"])},
+                       "mirrorUrl": _mirror_url(candidate["url"]),
+                       "donyayeUrl": donyaye_search_url(meta["original"] or meta["title"])},
             "seasons": seasons,
             "qualityReleased": has_good_quality_series(seasons),
         }

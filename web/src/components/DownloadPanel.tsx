@@ -357,6 +357,16 @@ export function DownloadPanel({
           <p className="mt-1 text-micro text-muted">
             آخرین بررسی {relativeSyncLabel(payload.checkedAt)} — هر ساعت دوباره چک میشود.
           </p>
+          {payload.donyayeUrl && (
+            <button
+              type="button"
+              onClick={() => openExternalUrl(payload.donyayeUrl!)}
+              className="mt-2 inline-flex items-center gap-1.5 rounded-lg bg-sky-400/12 px-3 py-1.5 text-caption font-semibold text-sky-200 hover:text-white"
+            >
+              جستجو در دنیای سریال
+              <ExternalLink className="h-3.5 w-3.5" strokeWidth={1.8} />
+            </button>
+          )}
         </div>
       )}
       {payload?.status === "found" && (
@@ -373,6 +383,16 @@ export function DownloadPanel({
                   className="mt-2 inline-flex items-center gap-1.5 rounded-lg bg-emerald-400/12 px-3 py-1.5 text-caption font-semibold text-emerald-200 hover:text-white"
                 >
                   باز کردن در daneshpaz
+                  <ExternalLink className="h-3.5 w-3.5" strokeWidth={1.8} />
+                </button>
+              )}
+              {payload.source?.donyayeUrl && (
+                <button
+                  type="button"
+                  onClick={() => openExternalUrl(payload.source!.donyayeUrl!)}
+                  className="mt-2 ms-2 inline-flex items-center gap-1.5 rounded-lg bg-sky-400/12 px-3 py-1.5 text-caption font-semibold text-sky-200 hover:text-white"
+                >
+                  جستجو در دنیای سریال
                   <ExternalLink className="h-3.5 w-3.5" strokeWidth={1.8} />
                 </button>
               )}

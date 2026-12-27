@@ -89,6 +89,9 @@ export interface DownloadSource {
   url: string;
   /** Same post on the daneshpaz.top mirror (opens in the phone browser). */
   mirrorUrl?: string;
+  /** Search link on Donyaye Serial's current domain (checked daily
+   *  from its Telegram channel bio; opens in the phone browser). */
+  donyayeUrl?: string;
 }
 
 export type DownloadStatus = "found" | "none" | "pending" | "error";
@@ -104,6 +107,8 @@ export interface DownloadPayload {
   seasons?: DownloadSeason[];
   qualityReleased?: boolean;
   linksUnavailable?: boolean;
+  /** Donyaye Serial search link, also present when nothing matched. */
+  donyayeUrl?: string;
 }
 
 export interface DownloadsResponse {
