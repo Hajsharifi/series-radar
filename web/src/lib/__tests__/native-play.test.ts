@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { playDirectVideo } from "../native";
+import { directPlayLabel, getPlayerDiagnostics, playDirectVideo } from "../native";
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -45,5 +45,71 @@ describe("playDirectVideo", () => {
     playDirectVideo("https://host.example/movie.mp4", "Dune: Part Two");
 
     expect(open).toHaveBeenCalledOnce();
+  });
+});
+
+describe("getPlayerDiagnostics", () => {
+  it("parses the Android shell diagnostics", () => {
+    vi.stubGlobal("window", {
+      AndroidReminders: {
+        playerDiagnostics: () =>
+          JSON.stringify({
+            mxPackages: ["com.mxtech.videoplayer.ad"],
+            mxInChooser: true,
+            videoPlayerCount: 3,
+            lastPlayPath: "explicit:com.mxtech.videoplayer.ad",
+            lastPlayError: "",
+          }),
+      },
+      open: vi.fn(),
+    });
+
+    expect(getPlayerDiagnostics()).toEqual({
+      mxPackages: ["com.mxtech.videoplayer.ad"],
+      mxInChooser: true,
+      videoPlayerCount: 3,
+      lastPlayPath: "explicit:com.mxtech.videoplayer.ad",
+      lastPlayError: "",
+    });
+  });
+
+  it("returns null on the web and on an older shell", () => {
+    vi.stubGlobal("window", { open: vi.fn() });
+    expect(getPlayerDiagnostics()).toBeNull();
+
+    vi.stubGlobal("window", { AndroidReminders: {}, open: vi.fn() });
+    expect(getPlayerDiagnostics()).toBeNull();
+  });
+
+  it("returns null on malformed bridge output", () => {
+    vi.stubGlobal("window", {
+      AndroidReminders: { playerDiagnostics: () => "not json" },
+      open: vi.fn(),
+    });
+    expect(getPlayerDiagnostics()).toBeNull();
+  });
+});
+
+describe("directPlayLabel", () => {
+  it("names MX Player only when it is detected", () => {
+    expect(
+      directPlayLabel({
+        mxPackages: ["com.mxtech.videoplayer.pro"],
+        mxInChooser: false,
+        videoPlayerCount: 2,
+        lastPlayPath: "",
+        lastPlayError: "",
+      }),
+    ).toBe("پخش با MX Player");
+    expect(
+      directPlayLabel({
+        mxPackages: [],
+        mxInChooser: false,
+        videoPlayerCount: 2,
+        lastPlayPath: "",
+        lastPlayError: "",
+      }),
+    ).toBe("پخش با پخش‌کننده گوشی");
+    expect(directPlayLabel(null)).toBe("پخش با پخش‌کننده گوشی");
   });
 });

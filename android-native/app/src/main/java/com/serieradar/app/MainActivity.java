@@ -6,12 +6,14 @@ import android.app.Activity;
 import android.app.AlarmManager;
 import android.app.DownloadManager;
 import android.content.BroadcastReceiver;
+import android.content.ComponentName;
 import android.content.ContentValues;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
+import android.content.pm.ResolveInfo;
 import android.graphics.Color;
 import android.net.Uri;
 import android.os.Build;
@@ -385,45 +387,166 @@ public class MainActivity extends Activity {
     }
 
     /**
+     * The generic "open this video link" intent. The MIME type is video/*
+     * on purpose: an extension-derived type such as video/x-matroska over http
+     * is not registered by every player (MX Player included on some
+     * builds), which silently dropped MX Player from the chooser.
+     */
+    static Intent genericVideoIntent(Uri uri) {
+        Intent intent = new Intent(Intent.ACTION_VIEW);
+        intent.setDataAndType(uri, "video/*");
+        intent.addCategory(Intent.CATEGORY_DEFAULT);
+        intent.addCategory(Intent.CATEGORY_BROWSABLE);
+        return intent;
+    }
+
+    /** Distinct packages that can open an http(s) video link on this phone. */
+    private java.util.Set<String> videoPlayerPackages() {
+        java.util.Set<String> packages = new java.util.LinkedHashSet<>();
+        // CCloud direct URLs are mostly plain http, so probe both schemes:
+        // a player may register for one and not the other.
+        for (String scheme : new String[] {"https", "http"}) {
+            try {
+                Intent probe = genericVideoIntent(
+                        Uri.parse(scheme + "://example.invalid/video.mkv"));
+                for (ResolveInfo info : getPackageManager().queryIntentActivities(
+                        probe, PackageManager.MATCH_DEFAULT_ONLY)) {
+                    if (info.activityInfo != null && info.activityInfo.packageName != null) {
+                        packages.add(info.activityInfo.packageName);
+                    }
+                }
+            } catch (Exception ignored) {
+                /* diagnostics must never break playback */
+            }
+        }
+        return packages;
+    }
+
+    /**
+     * MX Player editions actually present: installed per PackageManager
+     * (visible thanks to the manifest <queries> entries) or able to resolve
+     * a generic video link. The only real MX Player packages are .ad (free)
+     * and .pro; beta/regional builds reuse them.
+     */
+    private java.util.List<String> detectedMxPackages(java.util.Set<String> players) {
+        java.util.List<String> found = new java.util.ArrayList<>();
+        for (String packageName : MX_PLAYER_PACKAGES) {
+            if (isPackageInstalled(packageName) || players.contains(packageName)) {
+                found.add(packageName);
+            }
+        }
+        return found;
+    }
+
+    private static final String KEY_LAST_PLAY_PATH = "last_play_path";
+    private static final String KEY_LAST_PLAY_ERROR = "last_play_error";
+
+    /** Remembers which intent path the last tap took, for diagnostics. */
+    private void recordPlayAttempt(String path, String error) {
+        try {
+            getSharedPreferences(PREFS_NAME, MODE_PRIVATE).edit()
+                    .putString(KEY_LAST_PLAY_PATH, path)
+                    .putString(KEY_LAST_PLAY_ERROR, error == null ? "" : error)
+                    .apply();
+        } catch (Exception ignored) {
+            /* diagnostics must never break playback */
+        }
+    }
+
+    /** JSON for the web UI: which MX Player editions exist, how many video
+     * players Android offers for an http(s) video link, and which intent
+     * path the last play tap took (with the error class, if any). */
+    private String playerDiagnosticsJson() {
+        try {
+            java.util.Set<String> players = videoPlayerPackages();
+            java.util.List<String> mx = detectedMxPackages(players);
+            boolean mxInChooser = false;
+            for (String packageName : mx) {
+                if (players.contains(packageName)) mxInChooser = true;
+            }
+            JSONObject out = new JSONObject();
+            out.put("mxPackages", new JSONArray(mx));
+            out.put("mxInChooser", mxInChooser);
+            out.put("videoPlayerCount", players.size());
+            SharedPreferences prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
+            out.put("lastPlayPath", prefs.getString(KEY_LAST_PLAY_PATH, ""));
+            out.put("lastPlayError", prefs.getString(KEY_LAST_PLAY_ERROR, ""));
+            return out.toString();
+        } catch (Exception ignored) {
+            return "{\"mxPackages\":[],\"mxInChooser\":false,\"videoPlayerCount\":0}";
+        }
+    }
+
+    /**
      * Plays a direct (CCloud) file in MX Player on the phone. The file hosts
      * only answer Iranian networks, so playback must happen on-device, never
-     * through the server. If neither MX Player edition is installed (or it
-     * refuses the intent), fall back to the generic player chooser so a tap
-     * never silently does nothing.
+     * through the server. MX Player is addressed by its documented explicit
+     * ActivityScreen component first (bypasses intent-filter matching, which
+     * is what kept it out of the chooser), then by package with a generic
+     * video/* intent. If no MX Player edition is present (or it refuses),
+     * fall back to the generic player chooser so a tap never silently does
+     * nothing, and say so when MX Player simply is not installed.
      */
     private void playInMxPlayer(String url, String title) {
         if (!isHttpVideoUrl(url)) return;
         Uri uri = Uri.parse(url.trim());
-        String mime = videoMimeTypeForUrl(url);
         String cleanTitle = title == null ? ""
                 : title.replaceAll("[\\p{Cntrl}]", " ").trim();
         if (cleanTitle.length() > 200) cleanTitle = cleanTitle.substring(0, 200);
 
-        for (String packageName : MX_PLAYER_PACKAGES) {
-            if (!isPackageInstalled(packageName)) continue;
+        java.util.List<String> mxPackages = detectedMxPackages(videoPlayerPackages());
+        String lastError = "";
+        for (String packageName : mxPackages) {
+            // 1) Documented MX Player API: explicit ActivityScreen component.
+            //    video/* MIME here too: the extension-derived type over
+            //    http is what MX Player's filters refused on-device.
             try {
                 Intent intent = new Intent(Intent.ACTION_VIEW);
-                intent.setDataAndType(uri, mime);
+                intent.setDataAndType(uri, "video/*");
+                intent.setComponent(new ComponentName(
+                        packageName, packageName + ".ActivityScreen"));
+                if (!cleanTitle.isEmpty()) intent.putExtra("title", cleanTitle);
+                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK
+                        | Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                startActivity(intent);
+                recordPlayAttempt("explicit:" + packageName, lastError);
+                return;
+            } catch (Exception e) {
+                /* component renamed/refused: try the package intent below */
+                lastError = "explicit " + e.getClass().getSimpleName();
+            }
+            // 2) Package-targeted generic intent (video/*, not x-matroska).
+            try {
+                Intent intent = genericVideoIntent(uri);
                 intent.setPackage(packageName);
                 if (!cleanTitle.isEmpty()) intent.putExtra("title", cleanTitle);
                 intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK
                         | Intent.FLAG_GRANT_READ_URI_PERMISSION);
                 startActivity(intent);
+                recordPlayAttempt("package:" + packageName, lastError);
                 return;
-            } catch (Exception ignored) {
+            } catch (Exception e) {
                 /* MX Player present but refused: try the other edition/fallback */
+                lastError = "package " + e.getClass().getSimpleName();
             }
         }
 
+        if (mxPackages.isEmpty()) {
+            Toast.makeText(this,
+                    "MX Player روی گوشی پیدا نشد؛ پخش‌کننده را انتخاب کنید",
+                    Toast.LENGTH_LONG).show();
+        }
         try {
-            Intent intent = new Intent(Intent.ACTION_VIEW);
-            intent.setDataAndType(uri, mime);
+            Intent intent = genericVideoIntent(uri);
             if (!cleanTitle.isEmpty()) intent.putExtra("title", cleanTitle);
             intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
             Intent chooser = Intent.createChooser(intent, "پخش با…");
             chooser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
             startActivity(chooser);
-        } catch (Exception ignored) {
+            recordPlayAttempt(mxPackages.isEmpty() ? "chooser-no-mx" : "chooser", lastError);
+        } catch (Exception e) {
+            recordPlayAttempt("browser", (lastError + " chooser "
+                    + e.getClass().getSimpleName()).trim());
             openExternalLink(url);
         }
     }
@@ -687,6 +810,11 @@ public class MainActivity extends Activity {
         @JavascriptInterface
         public void playInMxPlayer(String url, String title) {
             runOnUiThread(() -> MainActivity.this.playInMxPlayer(url, title));
+        }
+
+        @JavascriptInterface
+        public String playerDiagnostics() {
+            return MainActivity.this.playerDiagnosticsJson();
         }
 
         @JavascriptInterface

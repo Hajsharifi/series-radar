@@ -13,6 +13,7 @@ import {
   downloadAndInstallApk,
   getDownloadCheckStatus,
   getBackgroundCheckStatus,
+  getPlayerDiagnostics,
   isNativeApp,
   openExactAlarmSettings,
   openExternalUrl,
@@ -52,6 +53,7 @@ export function SettingsPage() {
   const [quietStart, setQuietStart] = useState(() => getSettings().quietStart);
   const [quietEnd, setQuietEnd] = useState(() => getSettings().quietEnd);
   const [bgCheck, setBgCheck] = useState(() => getBackgroundCheckStatus());
+  const [playerDiag] = useState(() => getPlayerDiagnostics());
   const [dlCheck, setDlCheck] = useState(() => getDownloadCheckStatus());
 
   usePullToRefresh(() => schedule.refresh(), { threshold: 80 });
@@ -458,6 +460,28 @@ export function SettingsPage() {
       <section className="rounded-card border border-edge/10 bg-panel/70 p-4">
         <h2 className="mb-2 text-sm font-bold text-white">درباره</h2>
         <Row label="نسخه" value={toPersianDigits(__APP_VERSION__)} />
+        <Row
+          label="پخش‌کنندهٔ ویدیو"
+          value={
+            playerDiag
+              ? playerDiag.mxPackages.length > 0
+                ? `MX Player: ${playerDiag.mxPackages.join("، ")} · پخش‌کننده‌ها: ${toPersianDigits(playerDiag.videoPlayerCount)}`
+                : `MX Player پیدا نشد · پخش‌کننده‌ها: ${toPersianDigits(playerDiag.videoPlayerCount)}`
+              : isNativeApp()
+                ? "نامشخص"
+                : "در اپ اندروید"
+          }
+        />
+        {playerDiag?.lastPlayPath ? (
+          <Row
+            label="آخرین تلاش پخش"
+            value={
+              playerDiag.lastPlayError
+                ? `${playerDiag.lastPlayPath} · ${playerDiag.lastPlayError}`
+                : playerDiag.lastPlayPath
+            }
+          />
+        ) : null}
         <Row label="منبع داده" value="TMDB · TVMaze · Box Office Mojo" />
         <Row label="تقویم" value="شمسی + میلادی" />
         <Row label="یادآوری" value="آلارم اندروید" />

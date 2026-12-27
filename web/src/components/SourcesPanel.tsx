@@ -1,7 +1,14 @@
 import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Check, ChevronDown, Copy, Magnet, Play, RefreshCw } from "lucide-react";
-import { openExternalUrl, playDirectVideo } from "../lib/native";
+import {
+  directPlayLabel,
+  getPlayerDiagnostics,
+  isNativeApp,
+  openExternalUrl,
+  playDirectVideo,
+  type PlayerDiagnostics,
+} from "../lib/native";
 import { toPersianDigits } from "../lib/date";
 import {
   directKindLabel,
@@ -65,13 +72,21 @@ function SectionState<T>({
   return null;
 }
 
-function DirectRow({ item, playTitle }: { item: DirectSource; playTitle: string }) {
+function DirectRow({
+  item,
+  playTitle,
+  playLabel,
+}: {
+  item: DirectSource;
+  playTitle: string;
+  playLabel: string;
+}) {
   return (
     <div className="flex items-center gap-2 rounded-xl border border-edge/10 bg-black/20 px-2.5 py-2">
       <button
         type="button"
         onClick={() => playDirectVideo(item.url, playTitle)}
-        aria-label={`پخش با MX Player: ${item.filename}`}
+        aria-label={`${playLabel}: ${item.filename}`}
         className="flex min-w-0 flex-1 items-center gap-2 text-right"
         title={item.filename}
       >
@@ -92,9 +107,7 @@ function DirectRow({ item, playTitle }: { item: DirectSource; playTitle: string 
             >
               {directKindLabel(item.kind)}
             </span>
-            <span className="text-micro font-medium text-sky-300">
-              پخش با <span dir="ltr" style={{ unicodeBidi: "isolate" }}>MX Player</span>
-            </span>
+            <span className="text-micro font-medium text-sky-300">{playLabel}</span>
           </span>
           <span className="block truncate text-micro text-muted" dir="ltr" style={{ unicodeBidi: "isolate" }}>
             {item.filename}
@@ -181,6 +194,16 @@ export function SourcesPanel({
     staleTime: 30 * 60 * 1000,
     retry: 0,
   });
+  const diagnostics: PlayerDiagnostics | null = useMemo(() => getPlayerDiagnostics(), []);
+  const playLabel = directPlayLabel(diagnostics);
+  const directHint =
+    diagnostics && diagnostics.mxPackages.length > 0
+      ? "با ضربه روی هر فایل، پخش مستقیم در MX Player گوشی شروع می‌شود."
+      : diagnostics
+        ? "MX Player روی گوشی پیدا نشد؛ با ضربه روی هر فایل انتخاب پخش‌کننده باز می‌شود و دکمهٔ کپی لینک هم کنار هر فایل هست."
+        : isNativeApp()
+          ? "با ضربه روی هر فایل، انتخاب پخش‌کنندهٔ گوشی باز می‌شود و دکمهٔ کپی لینک هم کنار هر فایل هست."
+          : "با ضربه روی هر فایل، لینک مستقیم باز می‌شود؛ در اپ اندروید با پخش‌کنندهٔ گوشی پخش می‌شود.";
   const data = query.data;
   const total = (data?.ccloud.items.length ?? 0) + (data?.torrentio.items.length ?? 0);
 
@@ -300,12 +323,11 @@ export function SourcesPanel({
                       ).padStart(2, "0")}`
                     : data.title
                 }
+                playLabel={playLabel}
               />
             ))}
             {data.ccloud.items.length > 0 && (
-              <p className="text-micro text-muted">
-                با ضربه روی هر فایل، پخش در MX Player گوشی شروع میشود؛ اگر نصب نباشد، انتخاب پخش‌کننده باز میشود.
-              </p>
+              <p className="text-micro text-muted">{directHint}</p>
             )}
           </div>
 

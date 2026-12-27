@@ -23,6 +23,7 @@ interface AndroidReminderBridge {
   checkDownloadLinksNow?(): void;
   openExternal?(url: string): void;
   playInMxPlayer?(url: string, title: string): void;
+  playerDiagnostics?(): string;
   downloadAndInstall?(url: string, version: string): void;
   saveCalendarFile?(filename: string, content: string): boolean;
   saveBackupFile?(filename: string, content: string): boolean;
@@ -82,6 +83,50 @@ export function openExternalUrl(url: string): void {
     }
   }
   window.open(url, "_blank", "noopener");
+}
+
+export interface PlayerDiagnostics {
+  /** MX Player editions found on the phone (e.g. com.mxtech.videoplayer.ad). */
+  mxPackages: string[];
+  /** Whether MX Player also resolves a generic http(s) video/* link. */
+  mxInChooser: boolean;
+  /** How many apps Android offers for an http(s) video link. */
+  videoPlayerCount: number;
+  /** Intent path the last play tap took (explicit/package/chooser/...). */
+  lastPlayPath: string;
+  /** Error class from the last failed intent attempt, if any. */
+  lastPlayError: string;
+}
+
+/** Asks the Android shell which video players the phone really has.
+ * Null on the web, on an older shell without the bridge, or on any error:
+ * the UI must then not promise MX Player. */
+export function getPlayerDiagnostics(): PlayerDiagnostics | null {
+  if (!isNativeApp()) return null;
+  try {
+    const raw = window.AndroidReminders?.playerDiagnostics?.();
+    if (!raw) return null;
+    const value = JSON.parse(raw) as Partial<PlayerDiagnostics>;
+    if (!Array.isArray(value.mxPackages)) return null;
+    return {
+      mxPackages: value.mxPackages.filter(
+        (name): name is string => typeof name === "string" && name.length > 0,
+      ),
+      mxInChooser: Boolean(value.mxInChooser),
+      videoPlayerCount: Number(value.videoPlayerCount) || 0,
+      lastPlayPath: typeof value.lastPlayPath === "string" ? value.lastPlayPath : "",
+      lastPlayError: typeof value.lastPlayError === "string" ? value.lastPlayError : "",
+    };
+  } catch {
+    return null;
+  }
+}
+
+/** Honest play label: MX Player is named only when the phone has it. */
+export function directPlayLabel(diagnostics: PlayerDiagnostics | null): string {
+  return diagnostics && diagnostics.mxPackages.length > 0
+    ? "پخش با MX Player"
+    : "پخش با پخش‌کننده گوشی";
 }
 
 /** Plays a direct video file in MX Player on the phone (Android app only).
