@@ -6,7 +6,9 @@ mirror the newest movie posts and series posts (with featured-media posters)
 every 6 hours so the app can show what the source just published.
 Fail-open: on a fetch/parse error we return the last cached list.
 """
+import hashlib
 import html as htmlmod
+import os
 import json
 import re
 import threading
@@ -15,7 +17,7 @@ import urllib.parse
 import urllib.request
 
 from .cache import cache_get, cache_put
-from .config import UA
+from .config import CACHE_DIR, PUBLIC_API_BASE, UA
 
 SOURCE = "https://www.myf2ms.top"
 CACHE_KEY = "site_showcase_v2"
@@ -25,6 +27,90 @@ MAX_ITEMS = 20
 
 _WARMER = None
 _LOCK = threading.Lock()
+
+
+# Showcase posters live on the source site, whose origin is not in the
+# app/site CSP img-src allowlist, so browsers block them outright. Serve
+# them through our own API origin instead (same approach as TMDB posters).
+_POSTER_PATH = re.compile(
+    r"^/wp-content/uploads/[A-Za-z0-9][A-Za-z0-9/_.-]*\.(jpg|jpeg|png|webp)$"
+)
+_POSTER_HOSTS = {"www.myf2ms.top", "myf2ms.top"}
+POSTER_CACHE_TTL = 30 * 86400
+POSTER_MAX_BYTES = 5 * 1024 * 1024
+POSTER_CACHE_MAX_FILES = 300
+
+
+def valid_poster_path(path):
+    return bool(path) and ".." not in path and bool(_POSTER_PATH.fullmatch(path))
+
+
+def proxied_poster_url(poster):
+    """Map a source-site poster URL to our proxy; leave others untouched."""
+    try:
+        parsed = urllib.parse.urlparse(poster or "")
+    except ValueError:
+        return poster
+    if parsed.scheme in ("http", "https") and parsed.netloc in _POSTER_HOSTS \
+            and valid_poster_path(parsed.path):
+        return "%s/api/showcase-image?path=%s" % (
+            PUBLIC_API_BASE, urllib.parse.quote(parsed.path, safe=""))
+    return poster
+
+
+def _with_proxied_posters(items):
+    return [
+        {**item, "posterUrl": proxied_poster_url(item.get("posterUrl", ""))}
+        for item in items or []
+    ]
+
+
+def fetch_poster_image(path):
+    """Return (body, content_type) for an allowlisted showcase poster.
+
+    Disk-cached under the API cache dir; raises ValueError for a bad path
+    and OSError/URLError when the upstream cannot be fetched.
+    """
+    if not valid_poster_path(path):
+        raise ValueError("bad poster path")
+    ext = path.rsplit(".", 1)[-1].lower()
+    content_type = {"jpg": "image/jpeg", "jpeg": "image/jpeg",
+                    "png": "image/png", "webp": "image/webp"}[ext]
+    cache_dir = os.path.join(CACHE_DIR, "showcase-posters")
+    cache_file = os.path.join(
+        cache_dir, hashlib.sha256(path.encode()).hexdigest() + "." + ext)
+    try:
+        if time.time() - os.path.getmtime(cache_file) <= POSTER_CACHE_TTL:
+            with open(cache_file, "rb") as handle:
+                return handle.read(), content_type
+    except OSError:
+        pass
+    request = urllib.request.Request(
+        SOURCE + path, headers={"User-Agent": UA, "Accept": "image/*"})
+    with urllib.request.urlopen(request, timeout=20) as response:
+        upstream_type = (response.headers.get("Content-Type") or "").split(";")[0]
+        if upstream_type and not upstream_type.startswith("image/"):
+            raise OSError("upstream is not an image: %s" % upstream_type)
+        body = response.read(POSTER_MAX_BYTES + 1)
+    if len(body) > POSTER_MAX_BYTES:
+        raise OSError("poster too large")
+    try:
+        os.makedirs(cache_dir, exist_ok=True)
+        tmp = cache_file + ".tmp"
+        with open(tmp, "wb") as handle:
+            handle.write(body)
+        os.replace(tmp, cache_file)
+        files = sorted(
+            (os.path.join(cache_dir, name) for name in os.listdir(cache_dir)),
+            key=lambda f: os.path.getmtime(f) if os.path.exists(f) else 0)
+        for old in files[:-POSTER_CACHE_MAX_FILES]:
+            try:
+                os.remove(old)
+            except OSError:
+                pass
+    except OSError:
+        pass
+    return body, content_type
 
 
 def _clean_text(fragment):
@@ -91,19 +177,19 @@ def _fetch_items():
 def fetch_showcase(refresh=False):
     cached = None if refresh else cache_get(CACHE_KEY, TTL)
     if cached is not None:
-        return cached
+        return _with_proxied_posters(cached)
     try:
         items = _fetch_items()
         if items:
             cache_put(CACHE_KEY, items)
-            return items
+            return _with_proxied_posters(items)
     except Exception:
         pass
     # Fall back to stale cache if present (including the old HTML-era list).
     stale = cache_get(CACHE_KEY, 30 * 86400)
     if stale is not None:
-        return stale
-    return cache_get("site_showcase_v1", 30 * 86400) or []
+        return _with_proxied_posters(stale)
+    return _with_proxied_posters(cache_get("site_showcase_v1", 30 * 86400) or [])
 
 
 def start_warmer():

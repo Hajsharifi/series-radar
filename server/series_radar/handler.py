@@ -37,7 +37,11 @@ from .http import localized_collection, tmdb_get
 from .metrics import inc_error, inc_request, observe_latency, snapshot
 from .people import person_detail
 from .sources import get_sources
-from .site_showcase import fetch_showcase, start_warmer as start_showcase_warmer
+from .site_showcase import (
+    fetch_poster_image,
+    fetch_showcase,
+    start_warmer as start_showcase_warmer,
+)
 from .text import normalize_fa
 from .tmdb import (
     enrich_tv_meta,
@@ -128,6 +132,18 @@ class Handler(BaseHTTPRequestHandler):
                     return self.send_json({"error": "image upstream HTTP %s" % error.code}, 502)
                 except Exception:
                     return self.send_json({"error": "image unavailable"}, 502)
+            if path == "/api/showcase-image":
+                # Showcase poster proxy: the source origin is not in the
+                # app/site CSP img-src allowlist, so posters are served
+                # from our own origin (allowlisted paths only, cached).
+                image_path = (query.get("path") or [""])[0]
+                try:
+                    body, content_type = fetch_poster_image(image_path)
+                except ValueError:
+                    return self.send_json({"error": "bad image path"}, 400)
+                except Exception:
+                    return self.send_json({"error": "image unavailable"}, 502)
+                return self.send_bytes(body, content_type, cache_seconds=7 * 86400)
             if path == "/api/showcase":
                 try:
                     items = fetch_showcase(force)

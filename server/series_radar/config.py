@@ -14,6 +14,11 @@ def _product_version() -> str:
 
 
 PORT = int(os.environ.get("SERIES_RADAR_PORT", "8090"))
+# Public origin the app/site already reach; used for absolute proxied
+# poster URLs so already-installed apps benefit without an update.
+PUBLIC_API_BASE = os.environ.get(
+    "SERIES_RADAR_PUBLIC_API_BASE", "https://radar.hajsharifi.online:8443"
+).rstrip("/")
 VERSION = _product_version()
 BASE_DIR = os.environ.get("SERIES_RADAR_HOME", "/opt/series-radar-api")
 CACHE_DIR = os.environ.get("SERIES_RADAR_CACHE", os.path.join(BASE_DIR, "cache"))
