@@ -17,12 +17,16 @@ One bounded endpoint behind ``GET /api/discover``:
   worker pool — a warm screen costs no CCloud calls), and return only the
   matches. The response always reports ``poolChecked`` so the UI can say
   the filter looked at a bounded pool, never the whole catalogue.
-  Degradation: if the availability check times out
-  (``AVAILABILITY_TIMEOUT_SECONDS``) or every check errors, the unfiltered
-  pool head is returned with ``partial=True`` and
-  ``availabilityFilterApplied=False`` — never silently pretending the
-  filter ran. If only some checks error, those titles are excluded
-  (unknown is not dubbed) and ``partial=True`` marks the result incomplete.
+  Checks run in small batches and stop as soon as ``TARGET_MATCHES``
+  titles match or the ``AVAILABILITY_BUDGET_SECONDS`` budget runs out, so
+  a cold pool does not block the screen (live check 2026-12-27: a cold
+  60-title TV pool needed >25s). ``poolChecked`` reports how many titles
+  were actually checked. Degradation: if the budget runs out before any
+  title could be checked, or every check errors, the unfiltered pool is
+  returned with ``partial=True`` and ``availabilityFilterApplied=False``
+  — never silently pretending the filter ran. Errored titles are
+  excluded (unknown is not dubbed) and ``partial=True`` marks any
+  incomplete pass.
 
 Genre ids differ between TMDB movie and TV taxonomies; selections are
 translated per kind (28 Action <-> 10759 Action & Adventure, 878/14
@@ -42,7 +46,9 @@ from .tmdb import norm_movie, norm_tv_show
 
 POOL_MAX_CANDIDATES = 60
 POOL_TMDB_PAGES = 3
-AVAILABILITY_TIMEOUT_SECONDS = 25
+AVAILABILITY_BUDGET_SECONDS = 20
+AVAILABILITY_BATCH = 12
+TARGET_MATCHES = 20
 MAX_GENRES = 5
 MAX_PAGE = 50
 SORTS = ("popularity", "date", "rating", "name")
@@ -274,42 +280,61 @@ def _candidate_pool(filters):
 
 
 def _apply_availability_filter(items, filters, availability_fn):
-    """(kept, partial, applied) — see module docstring for degradation."""
-    pairs = [(item.get("mediaType") or "movie", item.get("id"))
-             for item in items if item.get("id")]
-    if not pairs:
-        return [], False, True
-    pool = concurrent.futures.ThreadPoolExecutor(max_workers=1)
-    try:
-        future = pool.submit(availability_fn, pairs)
-        result = future.result(timeout=AVAILABILITY_TIMEOUT_SECONDS)
-    except Exception:
-        return items, True, False
-    finally:
-        # Never block the response on a timed-out check; the underlying
-        # per-title cache writes still land for the next request.
-        pool.shutdown(wait=False)
-    by_pair = {}
-    errors = 0
-    for entry in result.get("items") or []:
-        by_pair[(entry.get("type"), entry.get("tmdbId"))] = entry
-        if entry.get("status") == "error":
-            errors += 1
-    if errors and errors >= len(pairs):
-        return items, True, False
-    kept = []
-    for item in items:
-        entry = by_pair.get((item.get("mediaType") or "movie", item.get("id")))
-        if not entry or entry.get("status") == "error":
+    """(kept, partial, applied, checked) — see module docstring.
+
+    Batched with early stop: a screenful of matches is enough, and the
+    time budget bounds a cold CCloud pool. Unchecked tail candidates are
+    simply not returned (the next pool page continues past them).
+    """
+    import time as _time
+
+    deadline = _time.time() + AVAILABILITY_BUDGET_SECONDS
+    kept, checked, errors, ok_checks = [], 0, 0, 0
+    for start in range(0, len(items), AVAILABILITY_BATCH):
+        if len(kept) >= TARGET_MATCHES:
+            break
+        batch = [item for item in items[start:start + AVAILABILITY_BATCH] if item.get("id")]
+        if not batch:
             continue
-        item = dict(item)
-        item["availability"] = {"dub": bool(entry.get("dub")), "sub": bool(entry.get("sub"))}
-        if filters["dub_only"] and not entry.get("dub"):
-            continue
-        if filters["sub_only"] and not entry.get("sub"):
-            continue
-        kept.append(item)
-    return kept, errors > 0, True
+        pairs = [(item.get("mediaType") or "movie", item.get("id")) for item in batch]
+        remaining = deadline - _time.time()
+        if remaining <= 0:
+            errors += len(pairs)
+            break
+        pool = concurrent.futures.ThreadPoolExecutor(max_workers=1)
+        try:
+            future = pool.submit(availability_fn, pairs)
+            result = future.result(timeout=remaining)
+        except Exception:
+            errors += len(pairs)
+            break
+        finally:
+            # Never block the response on a timed-out check; the underlying
+            # per-title cache writes still land for the next request.
+            pool.shutdown(wait=False)
+        checked += len(pairs)
+        by_pair = {}
+        for entry in result.get("items") or []:
+            by_pair[(entry.get("type"), entry.get("tmdbId"))] = entry
+            if entry.get("status") == "error":
+                errors += 1
+            else:
+                ok_checks += 1
+        for item in batch:
+            entry = by_pair.get((item.get("mediaType") or "movie", item.get("id")))
+            if not entry or entry.get("status") == "error":
+                continue
+            item = dict(item)
+            item["availability"] = {"dub": bool(entry.get("dub")), "sub": bool(entry.get("sub"))}
+            if filters["dub_only"] and not entry.get("dub"):
+                continue
+            if filters["sub_only"] and not entry.get("sub"):
+                continue
+            kept.append(item)
+    if ok_checks == 0:
+        # Nothing could be verified: return the pool unfiltered, flagged.
+        return items, True, False, checked
+    return kept, errors > 0, True, checked
 
 
 def discover(filters, availability_fn=None):
@@ -325,10 +350,10 @@ def discover(filters, availability_fn=None):
         "poolChecked": 0,
     }
     if filters["dub_only"] or filters["sub_only"]:
-        payload["poolChecked"] = len(items)
-        kept, partial, applied = _apply_availability_filter(
+        kept, partial, applied, checked = _apply_availability_filter(
             items, filters, availability_fn or get_availability)
         payload["items"] = kept
         payload["partial"] = partial
         payload["availabilityFilterApplied"] = applied
+        payload["poolChecked"] = checked
     return payload

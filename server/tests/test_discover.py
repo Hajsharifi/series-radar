@@ -142,7 +142,7 @@ def test_dub_only_partial_and_total_failure_degrade(monkeypatch):
 def test_dub_only_timeout_degrades_without_blocking(monkeypatch):
     pool = [_item(1), _item(2)]
     monkeypatch.setattr(disc, "_candidate_pool", lambda f: (pool, 1, 2))
-    monkeypatch.setattr(disc, "AVAILABILITY_TIMEOUT_SECONDS", 0.05)
+    monkeypatch.setattr(disc, "AVAILABILITY_BUDGET_SECONDS", 0.05)
 
     def slow(pairs):
         time.sleep(0.4)
@@ -195,3 +195,23 @@ def test_similar_falls_back_to_similar_endpoint(monkeypatch):
     items = tmdb.similar_items("movie", 10)
     assert seen == ["/movie/10/recommendations", "/movie/10/similar"]
     assert [i["id"] for i in items] == [11, 12]
+
+
+def test_dub_only_stops_early_after_target_matches(monkeypatch):
+    pool = [_item(i) for i in range(1, 61)]
+    monkeypatch.setattr(disc, "_candidate_pool", lambda f: (pool, 3, 100))
+    checked_pairs = []
+
+    def fake(pairs):
+        checked_pairs.extend(pairs)
+        return {"items": [
+            {"type": kind, "tmdbId": item_id, "status": "ok", "dub": True, "sub": False}
+            for kind, item_id in pairs
+        ]}
+
+    payload = disc.discover(_filters(dub_only=True), availability_fn=fake)
+    # Two batches of 12 reach the 20-match target; the rest stays unchecked.
+    assert payload["poolChecked"] == 24
+    assert len(checked_pairs) == 24
+    assert len(payload["items"]) == 24
+    assert payload["partial"] is False
