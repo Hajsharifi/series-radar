@@ -18,6 +18,40 @@ describe("playDirectVideo", () => {
     );
   });
 
+  it("hands the Persian subtitle to MX Player when chosen", () => {
+    const playInMxPlayerWithSubtitle = vi.fn();
+    const playInMxPlayer = vi.fn();
+    vi.stubGlobal("window", {
+      AndroidReminders: { playInMxPlayer, playInMxPlayerWithSubtitle },
+      open: vi.fn(),
+    });
+
+    playDirectVideo("https://host.example/movie.mkv", "Dune", {
+      url: "https://radar.example/api/subtitles/file.srt?sub=os%3A1",
+      name: "فارسی",
+    });
+
+    expect(playInMxPlayerWithSubtitle).toHaveBeenCalledWith(
+      "https://host.example/movie.mkv",
+      "Dune",
+      "https://radar.example/api/subtitles/file.srt?sub=os%3A1",
+      "فارسی",
+    );
+    expect(playInMxPlayer).not.toHaveBeenCalled();
+  });
+
+  it("still plays without subtitle on an older shell", () => {
+    const playInMxPlayer = vi.fn();
+    vi.stubGlobal("window", { AndroidReminders: { playInMxPlayer }, open: vi.fn() });
+
+    playDirectVideo("https://host.example/movie.mkv", "Dune", {
+      url: "https://radar.example/fa.srt",
+      name: "فارسی",
+    });
+
+    expect(playInMxPlayer).toHaveBeenCalledWith("https://host.example/movie.mkv", "Dune");
+  });
+
   it("opens the link normally in a plain browser", () => {
     const open = vi.fn();
     vi.stubGlobal("window", { open });
@@ -59,6 +93,7 @@ describe("getPlayerDiagnostics", () => {
             videoPlayerCount: 3,
             lastPlayPath: "explicit:com.mxtech.videoplayer.ad",
             lastPlayError: "",
+            lastPlaySubtitle: true,
           }),
       },
       open: vi.fn(),
@@ -70,6 +105,7 @@ describe("getPlayerDiagnostics", () => {
       videoPlayerCount: 3,
       lastPlayPath: "explicit:com.mxtech.videoplayer.ad",
       lastPlayError: "",
+      lastPlaySubtitle: true,
     });
   });
 
@@ -99,6 +135,7 @@ describe("directPlayLabel", () => {
         videoPlayerCount: 2,
         lastPlayPath: "",
         lastPlayError: "",
+        lastPlaySubtitle: false,
       }),
     ).toBe("پخش با MX Player");
     expect(
@@ -108,6 +145,7 @@ describe("directPlayLabel", () => {
         videoPlayerCount: 2,
         lastPlayPath: "",
         lastPlayError: "",
+        lastPlaySubtitle: false,
       }),
     ).toBe("پخش با پخش‌کننده گوشی");
     expect(directPlayLabel(null)).toBe("پخش با پخش‌کننده گوشی");

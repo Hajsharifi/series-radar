@@ -446,3 +446,36 @@ def test_availability_endpoint(api, monkeypatch):
     assert status == 400
     status, data = _get(api, "/api/availability?items=nope")
     assert status == 400
+
+
+def test_subtitles_endpoints(api, monkeypatch):
+    seen = {}
+
+    def fake_get_subtitles(media_type, tmdb_id, season, episode,
+                           release_hint="", force=False):
+        seen["search"] = (media_type, tmdb_id, season, episode, release_hint)
+        return {"status": "ok", "items": [{"id": "os:111"}]}
+
+    def fake_get_subtitle_file(media_type, tmdb_id, season, episode, sub_id):
+        seen["file"] = (media_type, tmdb_id, season, episode, sub_id)
+        return "1\n00:00:01,000 --> 00:00:02,000\nسلام\n".encode("utf-8")
+
+    monkeypatch.setattr(handler_mod, "get_subtitles", fake_get_subtitles)
+    monkeypatch.setattr(handler_mod, "get_subtitle_file", fake_get_subtitle_file)
+    status, data = _get(api, "/api/subtitles?type=tv&tmdb_id=95396&season=1&episode=2&release=X.1080p.mkv")
+    assert status == 200
+    assert seen["search"] == ("tv", 95396, 1, 2, "X.1080p.mkv")
+    status, _ = _get(api, "/api/subtitles?type=bogus&tmdb_id=1")
+    assert status == 400
+    status, _ = _get(api, "/api/subtitles?type=movie&tmdb_id=abc")
+    assert status == 400
+    # File route serves raw SRT with safe headers; ids only, never URLs.
+    url = api + "/api/subtitles/file.srt?type=movie&tmdb_id=693134&sub=os:111"
+    with urllib.request.urlopen(url, timeout=10) as resp:
+        assert resp.status == 200
+        assert "application/x-subrip" in resp.headers["Content-Type"]
+        assert resp.headers["X-Content-Type-Options"] == "nosniff"
+        assert "سلام" in resp.read().decode("utf-8")
+    assert seen["file"] == ("movie", 693134, 0, 0, "os:111")
+    status, _ = _get(api, "/api/subtitles/file.srt?type=movie&tmdb_id=1&sub=https://evil.example/x")
+    assert status == 400

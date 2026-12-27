@@ -26,6 +26,12 @@ interface AndroidReminderBridge {
   checkAvailabilityNow?(): void;
   openExternal?(url: string): void;
   playInMxPlayer?(url: string, title: string): void;
+  playInMxPlayerWithSubtitle?(
+    url: string,
+    title: string,
+    subtitleUrl: string,
+    subtitleName: string,
+  ): void;
   playerDiagnostics?(): string;
   downloadAndInstall?(url: string, version: string): void;
   saveCalendarFile?(filename: string, content: string): boolean;
@@ -99,6 +105,8 @@ export interface PlayerDiagnostics {
   lastPlayPath: string;
   /** Error class from the last failed intent attempt, if any. */
   lastPlayError: string;
+  /** Whether the last play tap carried a Persian subtitle to the player. */
+  lastPlaySubtitle: boolean;
 }
 
 /** Asks the Android shell which video players the phone really has.
@@ -119,6 +127,7 @@ export function getPlayerDiagnostics(): PlayerDiagnostics | null {
       videoPlayerCount: Number(value.videoPlayerCount) || 0,
       lastPlayPath: typeof value.lastPlayPath === "string" ? value.lastPlayPath : "",
       lastPlayError: typeof value.lastPlayError === "string" ? value.lastPlayError : "",
+      lastPlaySubtitle: Boolean(value.lastPlaySubtitle),
     };
   } catch {
     return null;
@@ -132,13 +141,33 @@ export function directPlayLabel(diagnostics: PlayerDiagnostics | null): string {
     : "پخش با پخش‌کننده گوشی";
 }
 
-/** Plays a direct video file in MX Player on the phone (Android app only).
- * In a plain browser, or on an older shell without the bridge, the link
- * simply opens normally. */
-export function playDirectVideo(url: string, title: string): void {
+export interface PlaySubtitle {
+  /** Absolute https URL of the normalized .srt on our API origin. */
+  url: string;
+  name: string;
+}
+
+/** Plays a direct video file in MX Player on the phone (Android app only),
+ * optionally handing it a Persian subtitle URL. In a plain browser, or on
+ * an older shell without the subtitle bridge, the file simply plays/opens
+ * without the subtitle rather than not at all. */
+export function playDirectVideo(
+  url: string,
+  title: string,
+  subtitle?: PlaySubtitle | null,
+): void {
   if (!url) return;
   if (isNativeApp()) {
     try {
+      if (subtitle?.url && window.AndroidReminders?.playInMxPlayerWithSubtitle) {
+        window.AndroidReminders.playInMxPlayerWithSubtitle(
+          url,
+          title,
+          subtitle.url,
+          subtitle.name || "فارسی",
+        );
+        return;
+      }
       if (window.AndroidReminders?.playInMxPlayer) {
         window.AndroidReminders.playInMxPlayer(url, title);
         return;

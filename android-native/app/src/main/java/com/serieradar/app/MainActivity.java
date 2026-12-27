@@ -440,13 +440,19 @@ public class MainActivity extends Activity {
 
     private static final String KEY_LAST_PLAY_PATH = "last_play_path";
     private static final String KEY_LAST_PLAY_ERROR = "last_play_error";
+    private static final String KEY_LAST_PLAY_SUBTITLE = "last_play_subtitle";
 
     /** Remembers which intent path the last tap took, for diagnostics. */
     private void recordPlayAttempt(String path, String error) {
+        recordPlayAttempt(path, error, false);
+    }
+
+    private void recordPlayAttempt(String path, String error, boolean subtitleAttached) {
         try {
             getSharedPreferences(PREFS_NAME, MODE_PRIVATE).edit()
                     .putString(KEY_LAST_PLAY_PATH, path)
                     .putString(KEY_LAST_PLAY_ERROR, error == null ? "" : error)
+                    .putBoolean(KEY_LAST_PLAY_SUBTITLE, subtitleAttached)
                     .apply();
         } catch (Exception ignored) {
             /* diagnostics must never break playback */
@@ -471,10 +477,48 @@ public class MainActivity extends Activity {
             SharedPreferences prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
             out.put("lastPlayPath", prefs.getString(KEY_LAST_PLAY_PATH, ""));
             out.put("lastPlayError", prefs.getString(KEY_LAST_PLAY_ERROR, ""));
+            out.put("lastPlaySubtitle", prefs.getBoolean(KEY_LAST_PLAY_SUBTITLE, false));
             return out.toString();
         } catch (Exception ignored) {
             return "{\"mxPackages\":[],\"mxInChooser\":false,\"videoPlayerCount\":0}";
         }
+    }
+
+
+    /** Display name for an attached subtitle: control-free, bounded. */
+    static String sanitizeSubtitleName(String name) {
+        String clean = name == null ? ""
+                : name.replaceAll("[\\p{Cntrl}]", " ").trim();
+        if (clean.length() > 60) clean = clean.substring(0, 60).trim();
+        return clean.isEmpty() ? "فارسی" : clean;
+    }
+
+    /** Filename MX Player sees for the subtitle; always ends in .srt. */
+    static String subtitleFileName(String name) {
+        String base = sanitizeSubtitleName(name)
+                .replaceAll("[^\\p{L}\\p{N}._-]+", "-")
+                .replaceAll("^-+|-+$", "");
+        if (base.toLowerCase(java.util.Locale.ROOT).endsWith(".srt")) {
+            base = base.substring(0, base.length() - 4);
+        }
+        return (base.isEmpty() ? "fa" : base) + ".srt";
+    }
+
+    /**
+     * Attaches a Persian subtitle to a player intent. MX Player's documented
+     * API takes "subs" (Uri[]), "subs.name" (String[]) and "subs.filename"
+     * (String[]); the subtitle itself is fetched by MX Player from our API
+     * origin as a normalized UTF-8 .srt over HTTPS. "subtitles_location" is
+     * VLC's equivalent, so the generic chooser path benefits too. Unknown
+     * extras are ignored by other players.
+     */
+    private static void attachSubtitle(Intent intent, Uri subtitleUri, String subtitleName) {
+        if (subtitleUri == null) return;
+        String name = sanitizeSubtitleName(subtitleName);
+        intent.putExtra("subs", new Uri[] {subtitleUri});
+        intent.putExtra("subs.name", new String[] {name});
+        intent.putExtra("subs.filename", new String[] {subtitleFileName(name)});
+        intent.putExtra("subtitles_location", subtitleUri.toString());
     }
 
     /**
@@ -488,8 +532,18 @@ public class MainActivity extends Activity {
      * nothing, and say so when MX Player simply is not installed.
      */
     private void playInMxPlayer(String url, String title) {
+        playInMxPlayer(url, title, null, null);
+    }
+
+    private void playInMxPlayer(String url, String title,
+                                String subtitleUrl, String subtitleName) {
         if (!isHttpVideoUrl(url)) return;
         Uri uri = Uri.parse(url.trim());
+        // A bad subtitle URL must never block playback: it is dropped and
+        // the file plays alone, exactly like before this feature.
+        Uri subtitleUri = isHttpVideoUrl(subtitleUrl)
+                ? Uri.parse(subtitleUrl.trim()) : null;
+        boolean subtitleAttached = subtitleUri != null;
         String cleanTitle = title == null ? ""
                 : title.replaceAll("[\\p{Cntrl}]", " ").trim();
         if (cleanTitle.length() > 200) cleanTitle = cleanTitle.substring(0, 200);
@@ -506,10 +560,11 @@ public class MainActivity extends Activity {
                 intent.setComponent(new ComponentName(
                         packageName, packageName + ".ActivityScreen"));
                 if (!cleanTitle.isEmpty()) intent.putExtra("title", cleanTitle);
+                attachSubtitle(intent, subtitleUri, subtitleName);
                 intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK
                         | Intent.FLAG_GRANT_READ_URI_PERMISSION);
                 startActivity(intent);
-                recordPlayAttempt("explicit:" + packageName, lastError);
+                recordPlayAttempt("explicit:" + packageName, lastError, subtitleAttached);
                 return;
             } catch (Exception e) {
                 /* component renamed/refused: try the package intent below */
@@ -520,10 +575,11 @@ public class MainActivity extends Activity {
                 Intent intent = genericVideoIntent(uri);
                 intent.setPackage(packageName);
                 if (!cleanTitle.isEmpty()) intent.putExtra("title", cleanTitle);
+                attachSubtitle(intent, subtitleUri, subtitleName);
                 intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK
                         | Intent.FLAG_GRANT_READ_URI_PERMISSION);
                 startActivity(intent);
-                recordPlayAttempt("package:" + packageName, lastError);
+                recordPlayAttempt("package:" + packageName, lastError, subtitleAttached);
                 return;
             } catch (Exception e) {
                 /* MX Player present but refused: try the other edition/fallback */
@@ -539,14 +595,16 @@ public class MainActivity extends Activity {
         try {
             Intent intent = genericVideoIntent(uri);
             if (!cleanTitle.isEmpty()) intent.putExtra("title", cleanTitle);
+            attachSubtitle(intent, subtitleUri, subtitleName);
             intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
             Intent chooser = Intent.createChooser(intent, "پخش با…");
             chooser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
             startActivity(chooser);
-            recordPlayAttempt(mxPackages.isEmpty() ? "chooser-no-mx" : "chooser", lastError);
+            recordPlayAttempt(mxPackages.isEmpty() ? "chooser-no-mx" : "chooser",
+                    lastError, subtitleAttached);
         } catch (Exception e) {
             recordPlayAttempt("browser", (lastError + " chooser "
-                    + e.getClass().getSimpleName()).trim());
+                    + e.getClass().getSimpleName()).trim(), subtitleAttached);
             openExternalLink(url);
         }
     }
@@ -828,6 +886,13 @@ public class MainActivity extends Activity {
         @JavascriptInterface
         public void playInMxPlayer(String url, String title) {
             runOnUiThread(() -> MainActivity.this.playInMxPlayer(url, title));
+        }
+
+        @JavascriptInterface
+        public void playInMxPlayerWithSubtitle(String url, String title,
+                                               String subtitleUrl, String subtitleName) {
+            runOnUiThread(() -> MainActivity.this.playInMxPlayer(
+                    url, title, subtitleUrl, subtitleName));
         }
 
         @JavascriptInterface

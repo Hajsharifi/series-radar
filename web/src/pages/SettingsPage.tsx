@@ -517,9 +517,10 @@ export function SettingsPage() {
           <Row
             label="آخرین تلاش پخش"
             value={
-              playerDiag.lastPlayError
+              (playerDiag.lastPlayError
                 ? `${playerDiag.lastPlayPath} · ${playerDiag.lastPlayError}`
-                : playerDiag.lastPlayPath
+                : playerDiag.lastPlayPath) +
+              (playerDiag.lastPlaySubtitle ? " · با زیرنویس فارسی" : "")
             }
           />
         ) : null}

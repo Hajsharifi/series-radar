@@ -77,6 +77,9 @@ OMDB_API_KEY = os.environ.get("OMDB_API_KEY", "")
 # CCloud direct-source catalogue app key (server-side only; set it in the
 # deployed env file, never commit it). Empty disables that source cleanly.
 CCLOUD_API_KEY = os.environ.get("CCLOUD_API_KEY", "")
+# Optional SubDL subtitle key (server-side only). Empty disables SubDL;
+# OpenSubtitles carries Persian subtitles without a personal key.
+SUBDL_API_KEY = os.environ.get("SUBDL_API_KEY", "")
 TORRENTIO_BASE = os.environ.get(
     "TORRENTIO_BASE",
     "https://torrentio.strem.fun/sort=qualityseeders|qualityfilter=cam,scr,unknown",

@@ -37,6 +37,7 @@ from .http import localized_collection, tmdb_get
 from .metrics import inc_error, inc_request, observe_latency, snapshot
 from .people import person_detail
 from .sources import get_availability, get_sources, parse_availability_items
+from .subtitles import SubtitleNotFound, get_subtitle_file, get_subtitles
 from .site_showcase import (
     fetch_poster_image,
     fetch_showcase,
@@ -77,10 +78,12 @@ class Handler(BaseHTTPRequestHandler):
         # sets X-Forwarded-For, so a proxied public request is refused.
         return not self.headers.get("X-Forwarded-For")
 
-    def send_bytes(self, body, content_type, status=200, cache_seconds=86400):
+    def send_bytes(self, body, content_type, status=200, cache_seconds=86400, extra_headers=None):
         self.send_response(status)
         self.send_header("Content-Type", content_type)
         self.send_header("Cache-Control", "public, max-age=%d" % cache_seconds)
+        for name, value in (extra_headers or {}).items():
+            self.send_header(name, value)
         self.send_header("Content-Length", str(len(body)))
         self._send_cors_headers()
         self.end_headers()
@@ -192,6 +195,43 @@ class Handler(BaseHTTPRequestHandler):
                     return self.send_json(
                         {"error": "items=tv:<id>,movie:<id> required"}, 400)
                 return self.send_json(get_availability(items))
+            if path in ("/api/subtitles", "/api/subtitles/file", "/api/subtitles/file.srt"):
+                # Persian subtitles: ranked options, then the chosen one as
+                # a normalized UTF-8 .srt MX Player can fetch from our origin.
+                # Callers pass ids only, never URLs (no open proxy).
+                media_type = (query.get("type") or [""])[0]
+                tmdb_id = (query.get("tmdb_id") or [""])[0]
+                season_raw = (query.get("season") or ["0"])[0]
+                episode_raw = (query.get("episode") or ["0"])[0]
+                if (media_type not in ("movie", "tv") or not tmdb_id.isdigit()
+                        or not season_raw.isdigit() or not episode_raw.isdigit()
+                        or int(season_raw) > 100 or int(episode_raw) > 1000):
+                    return self.send_json(
+                        {"error": "type=movie|tv and numeric tmdb_id required"}, 400)
+                season = int(season_raw)
+                episode = int(episode_raw)
+                if path == "/api/subtitles":
+                    release_hint = (query.get("release") or [""])[0][:200]
+                    return self.send_json(get_subtitles(
+                        media_type, int(tmdb_id), season, episode,
+                        release_hint=release_hint, force=force))
+                sub_id = (query.get("sub") or [""])[0]
+                if not re.fullmatch(r"(os|stremio|subdl):[A-Za-z0-9._-]{1,80}", sub_id):
+                    return self.send_json({"error": "bad subtitle id"}, 400)
+                try:
+                    srt = get_subtitle_file(
+                        media_type, int(tmdb_id), season, episode, sub_id)
+                except SubtitleNotFound:
+                    return self.send_json({"error": "subtitle not found"}, 404)
+                except ValueError:
+                    return self.send_json({"error": "subtitle unavailable"}, 502)
+                return self.send_bytes(
+                    srt, "application/x-subrip; charset=utf-8",
+                    cache_seconds=86400,
+                    extra_headers={
+                        'Content-Disposition': 'inline; filename="fa.srt"',
+                        "X-Content-Type-Options": "nosniff",
+                    })
             if path == "/api/metrics":
                 if not self._metrics_allowed():
                     return self.send_json({"error": "unauthorized"}, 401)

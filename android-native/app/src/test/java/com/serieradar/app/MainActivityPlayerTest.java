@@ -26,6 +26,30 @@ public class MainActivityPlayerTest {
     }
 
     @Test
+    public void subtitleNameIsSanitizedAndBounded() {
+        assertEquals("فارسی", MainActivity.sanitizeSubtitleName("فارسی"));
+        assertEquals("فارسی", MainActivity.sanitizeSubtitleName(null));
+        assertEquals("فارسی", MainActivity.sanitizeSubtitleName("  "));
+        assertEquals("a b", MainActivity.sanitizeSubtitleName("a\u0001b"));
+        assertTrue(MainActivity.sanitizeSubtitleName("x".repeat(100)).length() <= 60);
+    }
+
+    @Test
+    public void subtitleFileNameAlwaysEndsInSrt() {
+        assertEquals("فارسی.srt", MainActivity.subtitleFileName("فارسی"));
+        assertEquals("فارسی.srt", MainActivity.subtitleFileName(null));
+        assertEquals("Persian.srt", MainActivity.subtitleFileName("Persian.srt"));
+        assertEquals("a-b.srt", MainActivity.subtitleFileName("a/b"));
+    }
+
+    @Test
+    public void subtitleUrlUsesSameHttpGuardAsVideo() {
+        assertTrue(MainActivity.isHttpVideoUrl(
+                "https://radar.example/api/subtitles/file.srt?type=movie&sub=os%3A1"));
+        assertFalse(MainActivity.isHttpVideoUrl("file:///sdcard/fa.srt"));
+    }
+
+    @Test
     public void mimeTypeComesFromExtensionIgnoringQuery() {
         assertEquals("video/x-matroska",
                 MainActivity.videoMimeTypeForUrl("https://h.example/a.MKV?x=1"));

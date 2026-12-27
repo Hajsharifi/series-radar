@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: Series Radar API
-  version: 1.19.0
+  version: 1.20.0
   description: |
     TMDB-backed API for Series Radar (series and movies). All endpoints return JSON.
     Base URL: https://radar.hajsharifi.online:8443
@@ -355,6 +355,72 @@ paths:
               schema: { type: string, format: binary }
         "400":
           description: Invalid path
+  /api/subtitles:
+    get:
+      summary: Ranked Persian subtitle options for a title/episode
+      description: >
+        OpenSubtitles (keyless) plus optional SubDL when configured.
+        Each item's url points at /api/subtitles/file.srt on this origin.
+      parameters:
+        - name: type
+          in: query
+          required: true
+          schema: { type: string, enum: [movie, tv] }
+        - name: tmdb_id
+          in: query
+          required: true
+          schema: { type: integer }
+        - name: season
+          in: query
+          schema: { type: integer }
+        - name: episode
+          in: query
+          schema: { type: integer }
+        - name: release
+          in: query
+          description: Filename being played; boosts matching releases.
+          schema: { type: string }
+      responses:
+        "200":
+          description: Subtitle options (status ok/empty/error)
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: true }
+        "400":
+          description: Bad type/tmdb_id
+  /api/subtitles/file.srt:
+    get:
+      summary: One chosen Persian subtitle as normalized UTF-8 SRT
+      parameters:
+        - name: type
+          in: query
+          required: true
+          schema: { type: string, enum: [movie, tv] }
+        - name: tmdb_id
+          in: query
+          required: true
+          schema: { type: integer }
+        - name: season
+          in: query
+          schema: { type: integer }
+        - name: episode
+          in: query
+          schema: { type: integer }
+        - name: sub
+          in: query
+          required: true
+          description: Subtitle id from /api/subtitles (never a URL).
+          schema: { type: string }
+      responses:
+        "200":
+          description: UTF-8 SRT file
+          content:
+            application/x-subrip:
+              schema: { type: string }
+        "400":
+          description: Bad parameters or subtitle id
+        "404":
+          description: Subtitle id not in provider results
 components:
   schemas:
     DownloadMatchItem:
