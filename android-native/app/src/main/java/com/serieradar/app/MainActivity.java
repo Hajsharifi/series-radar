@@ -272,7 +272,7 @@ public class MainActivity extends Activity {
     private String sanitizeRoute(String route) {
         if (route == null || route.length() > 2000) return null;
         if (!route.startsWith("/")) return null;
-        for (String allowed : new String[]{"/tv/", "/movie/", "/show/", "/calendar", "/search", "/favorites", "/settings"}) {
+        for (String allowed : new String[]{"/tv/", "/movie/", "/show/", "/calendar", "/search", "/favorites", "/settings", "/downloads"}) {
             if (route.equals(allowed) || route.startsWith(allowed)) return route;
         }
         return null;
@@ -538,11 +538,22 @@ public class MainActivity extends Activity {
     private void playInMxPlayer(String url, String title,
                                 String subtitleUrl, String subtitleName) {
         if (!isHttpVideoUrl(url)) return;
-        Uri uri = Uri.parse(url.trim());
         // A bad subtitle URL must never block playback: it is dropped and
         // the file plays alone, exactly like before this feature.
         Uri subtitleUri = isHttpVideoUrl(subtitleUrl)
                 ? Uri.parse(subtitleUrl.trim()) : null;
+        playUri(Uri.parse(url.trim()), title, subtitleUri, subtitleName, false, url);
+    }
+
+    /**
+     * Shared MX Player handoff for streamed (http) and downloaded
+     * (content://) files: explicit ActivityScreen component first, then
+     * package-targeted generic intent, then the player chooser. Downloaded
+     * subtitles ride along as a granted content:// URI in the same extras
+     * MX Player already accepts for streamed subtitles.
+     */
+    private void playUri(Uri uri, String title, Uri subtitleUri,
+                         String subtitleName, boolean localFile, String fallbackUrl) {
         boolean subtitleAttached = subtitleUri != null;
         String cleanTitle = title == null ? ""
                 : title.replaceAll("[\\p{Cntrl}]", " ").trim();
@@ -561,6 +572,7 @@ public class MainActivity extends Activity {
                         packageName, packageName + ".ActivityScreen"));
                 if (!cleanTitle.isEmpty()) intent.putExtra("title", cleanTitle);
                 attachSubtitle(intent, subtitleUri, subtitleName);
+                grantLocalRead(packageName, uri, subtitleUri, localFile);
                 intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK
                         | Intent.FLAG_GRANT_READ_URI_PERMISSION);
                 startActivity(intent);
@@ -572,10 +584,11 @@ public class MainActivity extends Activity {
             }
             // 2) Package-targeted generic intent (video/*, not x-matroska).
             try {
-                Intent intent = genericVideoIntent(uri);
+                Intent intent = localFile ? localVideoIntent(uri) : genericVideoIntent(uri);
                 intent.setPackage(packageName);
                 if (!cleanTitle.isEmpty()) intent.putExtra("title", cleanTitle);
                 attachSubtitle(intent, subtitleUri, subtitleName);
+                grantLocalRead(packageName, uri, subtitleUri, localFile);
                 intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK
                         | Intent.FLAG_GRANT_READ_URI_PERMISSION);
                 startActivity(intent);
@@ -593,9 +606,19 @@ public class MainActivity extends Activity {
                     Toast.LENGTH_LONG).show();
         }
         try {
-            Intent intent = genericVideoIntent(uri);
+            Intent intent = localFile ? localVideoIntent(uri) : genericVideoIntent(uri);
             if (!cleanTitle.isEmpty()) intent.putExtra("title", cleanTitle);
             attachSubtitle(intent, subtitleUri, subtitleName);
+            if (localFile) {
+                // ClipData carries the grant to whichever player is chosen,
+                // for the subtitle URI as well as the video itself.
+                android.content.ClipData clip =
+                        android.content.ClipData.newRawUri("video", uri);
+                if (subtitleUri != null) {
+                    clip.addItem(new android.content.ClipData.Item(subtitleUri));
+                }
+                intent.setClipData(clip);
+            }
             intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
             Intent chooser = Intent.createChooser(intent, "پخش با…");
             chooser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
@@ -605,8 +628,67 @@ public class MainActivity extends Activity {
         } catch (Exception e) {
             recordPlayAttempt("browser", (lastError + " chooser "
                     + e.getClass().getSimpleName()).trim(), subtitleAttached);
-            openExternalLink(url);
+            if (fallbackUrl != null) openExternalLink(fallbackUrl);
         }
+    }
+
+
+    /** Generic intent for a downloaded file (content://, no BROWSABLE). */
+    private Intent localVideoIntent(Uri uri) {
+        Intent intent = new Intent(Intent.ACTION_VIEW);
+        intent.setDataAndType(uri, "video/*");
+        intent.addCategory(Intent.CATEGORY_DEFAULT);
+        return intent;
+    }
+
+    /** MX Player needs an explicit read grant for content:// extras. */
+    private void grantLocalRead(String packageName, Uri uri,
+                                Uri subtitleUri, boolean localFile) {
+        if (!localFile) return;
+        try {
+            grantUriPermission(packageName, uri, Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            if (subtitleUri != null) {
+                grantUriPermission(packageName, subtitleUri,
+                        Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            }
+        } catch (Exception ignored) {
+            /* the intent grant flag may still carry the video itself */
+        }
+    }
+
+    /**
+     * Plays a finished offline download in MX Player (airplane-mode safe:
+     * video and Persian subtitle are both local files handed over as
+     * granted content:// URIs). Returns false when the file is gone.
+     */
+    private boolean playDownload(String id) {
+        JSONObject item = DownloadStore.find(getApplicationContext(), id);
+        if (item == null) return false;
+        File video = DownloadStore.videoFile(getApplicationContext(), item);
+        if (!video.exists() || video.length() == 0) {
+            runOnUiThread(() -> Toast.makeText(this,
+                    "فایل دانلودشده روی گوشی پیدا نشد", Toast.LENGTH_LONG).show());
+            return false;
+        }
+        Uri videoUri;
+        Uri subtitleUri = null;
+        try {
+            videoUri = FileProvider.getUriForFile(getApplicationContext(),
+                    "com.serieradar.app.fileprovider", video);
+            File subtitle = DownloadStore.subtitleFile(getApplicationContext(), item);
+            if (subtitle != null && subtitle.exists() && subtitle.length() > 0) {
+                subtitleUri = FileProvider.getUriForFile(getApplicationContext(),
+                        "com.serieradar.app.fileprovider", subtitle);
+            }
+        } catch (Exception ignored) {
+            return false;
+        }
+        String subtitleName = item.optString("subtitleName", "فارسی");
+        final Uri finalVideoUri = videoUri;
+        final Uri finalSubtitleUri = subtitleUri;
+        runOnUiThread(() -> playUri(finalVideoUri, item.optString("title", ""),
+                finalSubtitleUri, subtitleName, true, null));
+        return true;
     }
 
     private void setBarsColor(String color) {
@@ -898,6 +980,41 @@ public class MainActivity extends Activity {
         @JavascriptInterface
         public String playerDiagnostics() {
             return MainActivity.this.playerDiagnosticsJson();
+        }
+
+        @JavascriptInterface
+        public String startDownload(String payloadJson) {
+            return OfflineDownloads.start(getApplicationContext(), payloadJson);
+        }
+
+        @JavascriptInterface
+        public String listDownloads() {
+            return OfflineDownloads.listJson(getApplicationContext());
+        }
+
+        @JavascriptInterface
+        public boolean pauseDownload(String id) {
+            return OfflineDownloads.pause(getApplicationContext(), id);
+        }
+
+        @JavascriptInterface
+        public boolean resumeDownload(String id) {
+            return OfflineDownloads.resume(getApplicationContext(), id);
+        }
+
+        @JavascriptInterface
+        public boolean cancelDownload(String id) {
+            return OfflineDownloads.delete(getApplicationContext(), id);
+        }
+
+        @JavascriptInterface
+        public boolean deleteDownload(String id) {
+            return OfflineDownloads.delete(getApplicationContext(), id);
+        }
+
+        @JavascriptInterface
+        public boolean playDownload(String id) {
+            return MainActivity.this.playDownload(id);
         }
 
         @JavascriptInterface

@@ -398,7 +398,7 @@ export function MovieDetailsPage() {
 
           <DownloadPanel keyName={downloadKey} enabled={Boolean(favorite) || archived} />
 
-          <SourcesPanel type="movie" tmdbId={movieId} />
+          <SourcesPanel type="movie" tmdbId={movieId} posterUrl={backdrop} />
 
           {movie.overview && (
             <div>

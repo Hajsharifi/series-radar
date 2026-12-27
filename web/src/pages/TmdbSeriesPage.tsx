@@ -361,6 +361,7 @@ export default function TmdbSeriesPage() {
         seasons={sourceSeasons}
         defaultSeason={latestAired?.season ?? 1}
         defaultEpisode={latestAired?.number ?? 1}
+        posterUrl={backdrop(show.posterPath)}
       />
 
       {/* Seasons / episodes */}

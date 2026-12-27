@@ -1,6 +1,7 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import { Link, useNavigate } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { Captions, Check, ChevronDown, Copy, Magnet, Play, RefreshCw } from "lucide-react";
+import { Captions, Check, ChevronDown, Copy, Download, Magnet, Pause, Play, RefreshCw, RotateCcw } from "lucide-react";
 import {
   directPlayLabel,
   getPlayerDiagnostics,
@@ -17,6 +18,14 @@ import {
   type SourceSection,
   type TorrentSource,
 } from "../lib/sources";
+import {
+  findDownloadByUrl,
+  hasOfflineDownloads,
+  listOfflineDownloads,
+  resumeOfflineDownload,
+  startOfflineDownload,
+  type OfflineDownload,
+} from "../lib/offline-downloads";
 import {
   fetchSubtitles,
   pickBestSubtitle,
@@ -79,16 +88,37 @@ function SectionState<T>({
   return null;
 }
 
+function downloadButtonLabel(state: OfflineDownload | null): string {
+  if (!state) return "دانلود";
+  switch (state.status) {
+    case "queued":
+      return "در صف";
+    case "downloading":
+      return state.progress >= 0 ? `${toPersianDigits(state.progress)}٪` : "در حال دانلود";
+    case "paused":
+      return "متوقف";
+    case "completed":
+      return "دانلود شد";
+    case "failed":
+    case "missing":
+      return "تلاش دوباره";
+  }
+}
+
 function DirectRow({
   item,
   playLabel,
   subtitleAttached,
+  downloadState,
   onPlay,
+  onDownload,
 }: {
   item: DirectSource;
   playLabel: string;
   subtitleAttached: boolean;
+  downloadState: OfflineDownload | null;
   onPlay: () => void;
+  onDownload: () => void;
 }) {
   return (
     <div className="flex items-center gap-2 rounded-xl border border-edge/10 bg-black/20 px-2.5 py-2">
@@ -127,6 +157,32 @@ function DirectRow({
             {item.filename}
           </span>
         </span>
+      </button>
+      <button
+        type="button"
+        onClick={onDownload}
+        aria-label={`دانلود آفلاین: ${item.filename}`}
+        className={`flex shrink-0 items-center gap-1 rounded-lg px-2 py-1.5 text-micro font-semibold ${
+          downloadState?.status === "completed"
+            ? "bg-emerald-400/12 text-emerald-300"
+            : downloadState?.status === "paused" ||
+                downloadState?.status === "failed" ||
+                downloadState?.status === "missing"
+              ? "bg-amber-400/12 text-amber-300"
+              : "bg-sky-400/12 text-sky-300"
+        }`}
+      >
+        {downloadState?.status === "completed" ? (
+          <Check className="h-3.5 w-3.5" strokeWidth={2} />
+        ) : downloadState?.status === "paused" ? (
+          <Pause className="h-3.5 w-3.5" strokeWidth={2} />
+        ) : downloadState?.status === "failed" ||
+          downloadState?.status === "missing" ? (
+          <RotateCcw className="h-3.5 w-3.5" strokeWidth={2} />
+        ) : (
+          <Download className="h-3.5 w-3.5" strokeWidth={2} />
+        )}
+        {downloadButtonLabel(downloadState)}
       </button>
       <CopyButton text={item.url} label="کپی کردن لینک مستقیم" />
     </div>
@@ -366,17 +422,32 @@ export function SourcesPanel({
   seasons = [],
   defaultSeason = 1,
   defaultEpisode = 1,
+  posterUrl,
 }: {
   type: "movie" | "tv";
   tmdbId: number;
   seasons?: SeasonOption[];
   defaultSeason?: number;
   defaultEpisode?: number;
+  posterUrl?: string | null;
 }) {
   const [open, setOpen] = useState(false);
   const [season, setSeason] = useState(defaultSeason);
   const [episode, setEpisode] = useState(defaultEpisode);
   const [subtitleEnabled, setSubtitleEnabled] = useState(true);
+  const [downloads, setDownloads] = useState<OfflineDownload[]>([]);
+  const [downloadNotice, setDownloadNotice] = useState("");
+  const navigate = useNavigate();
+  const downloadsSupported = hasOfflineDownloads();
+
+  // Keep each row's download state (progress/done) fresh while open.
+  useEffect(() => {
+    if (!open || !downloadsSupported) return;
+    const refresh = () => setDownloads(listOfflineDownloads()?.items ?? []);
+    refresh();
+    const timer = window.setInterval(refresh, 2000);
+    return () => window.clearInterval(timer);
+  }, [open, downloadsSupported]);
   const [chosenSubtitle, setChosenSubtitle] = useState<SubtitleOption | null>(null);
 
   const seasonOptions = useMemo(
@@ -423,6 +494,72 @@ export function SourcesPanel({
     chosenSubtitle && subtitleItems.some((item) => item.id === chosenSubtitle.id)
       ? chosenSubtitle
       : pickBestSubtitle(subtitleItems, releaseHint);
+  const displayTitle = data
+    ? data.type === "tv"
+      ? `${data.title} S${String(data.season ?? season).padStart(2, "0")}E${String(
+          data.episode ?? episode,
+        ).padStart(2, "0")}`
+      : data.title
+    : "";
+
+  const handleDownload = (
+    item: DirectSource,
+    attached: { url: string; name: string } | null,
+  ) => {
+    if (!downloadsSupported) {
+      // Plain browser: no in-app storage; open the file and say so.
+      setDownloadNotice(
+        isNativeApp()
+          ? "برای دانلود آفلاین اپ را به آخرین نسخه به‌روز کنید؛ فعلاً لینک فایل باز شد."
+          : "دانلود آفلاین فقط داخل اپ اندروید است؛ در مرورگر لینک فایل باز شد و دکمهٔ کپی هم کنارش هست.",
+      );
+      openExternalUrl(item.url);
+      return;
+    }
+    const existing = findDownloadByUrl(downloads, item.url);
+    if (
+      existing &&
+      (existing.status === "downloading" ||
+        existing.status === "queued" ||
+        existing.status === "completed")
+    ) {
+      navigate("/downloads");
+      return;
+    }
+    if (existing) {
+      // Paused/failed/missing: resume from the partial file, never duplicate.
+      resumeOfflineDownload(existing.id);
+      setDownloadNotice("دانلود از همان‌جا ادامه پیدا کرد.");
+      setDownloads(listOfflineDownloads()?.items ?? []);
+      return;
+    }
+    const result = startOfflineDownload({
+      url: item.url,
+      title: displayTitle,
+      filename: item.filename,
+      type,
+      tmdbId,
+      season: type === "tv" ? (data?.season ?? season) : 0,
+      episode: type === "tv" ? (data?.episode ?? episode) : 0,
+      quality: item.quality,
+      kind: item.kind,
+      posterUrl: posterUrl ?? "",
+      subtitleUrl: attached?.url ?? "",
+      subtitleName: attached?.name ?? "فارسی",
+    });
+    if (result?.ok) {
+      setDownloadNotice(
+        result.duplicate
+          ? "این فایل از قبل در دانلودها هست."
+          : attached
+            ? "دانلود شروع شد؛ زیرنویس فارسی هم همراهش دانلود می‌شود."
+            : "دانلود شروع شد و در پس‌زمینه ادامه دارد.",
+      );
+      setDownloads(listOfflineDownloads()?.items ?? []);
+    } else {
+      setDownloadNotice(result?.error || "شروع دانلود ممکن نشد؛ دوباره تلاش کنید.");
+    }
+  };
 
   return (
     <section className="space-y-3 rounded-card border border-sky-400/15 bg-panel/70 p-4">
@@ -545,22 +682,29 @@ export function SourcesPanel({
                   item={item}
                   playLabel={playLabel}
                   subtitleAttached={Boolean(attached)}
-                  onPlay={() =>
-                    playDirectVideo(
-                      item.url,
-                      data.type === "tv"
-                        ? `${data.title} S${String(data.season ?? season).padStart(2, "0")}E${String(
-                            data.episode ?? episode,
-                          ).padStart(2, "0")}`
-                        : data.title,
-                      attached,
-                    )
-                  }
+                  downloadState={findDownloadByUrl(downloads, item.url)}
+                  onPlay={() => playDirectVideo(item.url, displayTitle, attached)}
+                  onDownload={() => handleDownload(item, attached)}
                 />
               );
             })}
             {data.ccloud.items.length > 0 && (
-              <p className="text-micro text-muted">{directHint}</p>
+              <p className="text-micro leading-relaxed text-muted">
+                {directHint}{" "}
+                {downloadsSupported
+                  ? "دکمهٔ «دانلود» فایل را روی گوشی ذخیره می‌کند تا بدون اینترنت پخش شود."
+                  : "دانلود آفلاین داخل اپ اندروید است؛ در مرورگر دکمهٔ دانلود لینک فایل را باز می‌کند."}{" "}
+                {downloadsSupported && (
+                  <Link to="/downloads" className="text-sky-300 underline-offset-2 hover:underline">
+                    مشاهدهٔ دانلودها
+                  </Link>
+                )}
+              </p>
+            )}
+            {downloadNotice && (
+              <p role="status" className="text-caption text-sky-200">
+                {downloadNotice}
+              </p>
             )}
           </div>
 

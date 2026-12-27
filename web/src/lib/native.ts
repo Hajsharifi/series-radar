@@ -33,6 +33,13 @@ interface AndroidReminderBridge {
     subtitleName: string,
   ): void;
   playerDiagnostics?(): string;
+  startDownload?(payloadJson: string): string;
+  listDownloads?(): string;
+  pauseDownload?(id: string): boolean;
+  resumeDownload?(id: string): boolean;
+  cancelDownload?(id: string): boolean;
+  deleteDownload?(id: string): boolean;
+  playDownload?(id: string): boolean;
   downloadAndInstall?(url: string, version: string): void;
   saveCalendarFile?(filename: string, content: string): boolean;
   saveBackupFile?(filename: string, content: string): boolean;

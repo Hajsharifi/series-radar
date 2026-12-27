@@ -122,7 +122,7 @@ describe("navigation", () => {
       .filter((chunk) => chunk.includes('role="menuitem"'))
       .map((chunk) => /to="(\/[^"]+)"/.exec(chunk)?.[1])
       .filter((value): value is string => Boolean(value));
-    expect(menuTargets).toEqual(["/settings"]);
+    expect(menuTargets).toEqual(["/downloads", "/settings"]);
     expect(navTargets).toContain("/boxoffice");
     for (const target of menuTargets) {
       expect(navTargets).not.toContain(target);

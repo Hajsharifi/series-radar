@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { MemoryRouter } from "react-router-dom";
 import { SourcesPanel } from "../SourcesPanel";
 
 const SOURCES = {
@@ -76,7 +77,9 @@ function renderPanel() {
   });
   return render(
     <QueryClientProvider client={client}>
-      <SourcesPanel type="movie" tmdbId={693134} />
+      <MemoryRouter>
+        <SourcesPanel type="movie" tmdbId={693134} />
+      </MemoryRouter>
     </QueryClientProvider>,
   );
 }
@@ -138,5 +141,46 @@ describe("SourcesPanel Persian subtitles", () => {
     renderPanel();
     fireEvent.click(screen.getByText("منابع پخش"));
     expect(await screen.findByText("زیرنویس فارسی پیدا نشد.")).toBeTruthy();
+  });
+
+  it("starts an offline download with the Persian subtitle from a direct row", async () => {
+    stubFetch();
+    const startDownload = vi.fn((_payload: string) =>
+      JSON.stringify({ ok: true, id: "x1", status: "queued", duplicate: false, error: "" }),
+    );
+    (window as unknown as { AndroidReminders: unknown }).AndroidReminders = {
+      playInMxPlayer: vi.fn(),
+      playerDiagnostics: () =>
+        JSON.stringify({
+          mxPackages: ["com.mxtech.videoplayer.ad"],
+          mxInChooser: true,
+          videoPlayerCount: 2,
+          lastPlayPath: "",
+          lastPlayError: "",
+          lastPlaySubtitle: false,
+        }),
+      startDownload,
+      listDownloads: () =>
+        JSON.stringify({ items: [], totalStoredBytes: 0, freeBytes: 0 }),
+    };
+
+    renderPanel();
+    fireEvent.click(screen.getByText("منابع پخش"));
+    expect(await screen.findByText("+ زیرنویس فارسی")).toBeTruthy();
+    const buttons = await screen.findAllByLabelText(/دانلود آفلاین/);
+    expect(buttons).toHaveLength(2);
+    fireEvent.click(buttons[0]);
+
+    expect(startDownload).toHaveBeenCalledOnce();
+    const payload = JSON.parse(startDownload.mock.calls[0][0] as string);
+    expect(payload).toMatchObject({
+      url: "https://files.example/Dune.Part.Two.2024.1080p.mkv",
+      title: "Dune: Part Two",
+      filename: "Dune.Part.Two.2024.1080p.mkv",
+      type: "movie",
+      tmdbId: 693134,
+    });
+    expect(payload.subtitleUrl).toContain("/api/subtitles/file.srt");
+    expect(await screen.findByText(/دانلود شروع شد/)).toBeTruthy();
   });
 });
