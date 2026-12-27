@@ -40,7 +40,7 @@ describe("DownloadPanel source buttons", () => {
       linksUnavailable: true,
     };
     render(<DownloadPanel keyName={KEY} />);
-    expect(screen.getByText("باز کردن در daneshpaz")).toBeTruthy();
+    expect(screen.getByText("باز کردن در daneshpaz.top")).toBeTruthy();
     expect(screen.getByText("جستجو در دنیای سریال")).toBeTruthy();
   });
 
@@ -73,7 +73,7 @@ describe("DownloadPanel source buttons", () => {
       ],
     };
     render(<DownloadPanel keyName={KEY} />);
-    expect(screen.getByText("باز کردن در daneshpaz")).toBeTruthy();
+    expect(screen.getByText("باز کردن در daneshpaz.top")).toBeTruthy();
     expect(screen.getByText("جستجو در دنیای سریال")).toBeTruthy();
   });
 

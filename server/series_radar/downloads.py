@@ -39,6 +39,42 @@ SOURCE = "https://www.myf2ms.top"
 # to the client so the post opens in the phone browser, where the user
 # can pass the check / log in and reach the download box.
 MIRROR = "https://www.daneshpaz.top"
+# Film2Media rotates/filters domains, so the pair above is only the seed.
+# Once a day (lazy, like the Donyaye Serial bio check below) both bases are
+# probed from this server: redirects are followed and a candidate domain is
+# trusted as the scrape source only when its WP-JSON index validates as
+# Film2Media (f2m/v1 or film2media/v1 namespace + the site name), which
+# rejects parked/impostor domains that reuse the name. A 403 anti-bot wall
+# (Anubis) counts as "alive" for the mirror button only, never as a source.
+# Known mirrors, probed live from this server 2026-12-28: f2mhd/f2mtv/
+# myf2mi/zarvaz .top and myf2m.info answered WP-JSON with both namespaces;
+# daneshpaz/behnegar/rayanvand .top answered the Anubis 403 on the same IP.
+# Honest limit: if every known domain dies and no successor is discoverable
+# (no redirect, no live known mirror), the last known pair is kept and the
+# mirror button still renders; recovery then needs a code update adding the
+# new domain to F2M_CANDIDATES.
+F2M_STATE_KEY = "film2media:site:v1"
+F2M_CHECK_INTERVAL = 24 * 3600
+F2M_RETRY_INTERVAL = 3600
+_F2M_LOCK = threading.Lock()
+F2M_CANDIDATES = (
+    "https://www.myf2ms.top",
+    "https://www.f2mhd.top",
+    "https://www.f2mtv.top",
+    "https://www.myf2mi.top",
+    "https://www.zarvaz.top",
+    "https://www.myf2m.info",
+    "https://www.daneshpaz.top",
+    "https://www.behnegar.top",
+    "https://www.rayanvand.top",
+)
+# Mirror preference: the long-standing daneshpaz first (phone-browser UX),
+# then the other bot-walled mirrors, then WP-validated domains.
+F2M_MIRROR_PREFERENCE = (
+    "https://www.daneshpaz.top",
+    "https://www.behnegar.top",
+    "https://www.rayanvand.top",
+) + F2M_CANDIDATES
 # Donyaye Serial (دنیای سریال) rotates its domain to dodge filtering; the
 # current address is published in the bio of its Telegram channel
 # @donyayeserialtel («آخرین آدرس سایت: …»). The site itself answers this
@@ -214,11 +250,16 @@ def _clean_search_query(query):
     return re.sub(r"\s+", " ", cleaned).strip()
 
 
-def _mirror_url(url):
+def _rebase_url(url, base):
+    """Same path/query on a different origin (domain rotation)."""
     parts = urllib.parse.urlsplit(url or "")
     if not parts.path:
-        return MIRROR
-    return MIRROR + parts.path
+        return base
+    return base + parts.path + (("?" + parts.query) if parts.query else "")
+
+
+def _mirror_url(url):
+    return _rebase_url(url, film2media_bases()[1])
 
 
 def parse_donyaye_bio(page_html):
@@ -323,6 +364,138 @@ def donyaye_search_url(title):
     if not query:
         return base
     return base + "/?s=" + urllib.parse.quote_plus(query)
+
+
+def _origin(url):
+    parts = urllib.parse.urlsplit(url or "")
+    if parts.scheme not in ("http", "https") or not parts.netloc:
+        return ""
+    return parts.scheme + "://" + parts.netloc
+
+
+def _probe_f2m(base, timeout=10):
+    """Classify one candidate base: "wp" / "alive" / "dead". Never raises.
+
+    "wp" means the WP-JSON index (after following redirects, so a rotated
+    domain is discovered from the old one) proves this is Film2Media:
+    an f2m/v1 or film2media/v1 namespace plus the site name. A bare 200,
+    a parked page, or a lookalike WordPress without those markers is
+    "dead" (impostor rejected). 403 is the Anubis anti-bot wall: the
+    domain is alive for the phone-browser mirror button but cannot be
+    scraped, so it never becomes the source. An https->http downgrade
+    redirect is not trusted either.
+    """
+    base = _origin(base)
+    if not base:
+        return {"base": "", "status": "dead"}
+    request = urllib.request.Request(
+        base + "/wp-json/",
+        headers={"User-Agent": SOURCE_UA, "Accept": "application/json"})
+    try:
+        with urllib.request.urlopen(request, timeout=timeout) as response:
+            final = _origin(response.geturl()) or base
+            body = response.read(2_000_000)
+            if response.status != 200 or not final.startswith("https://"):
+                return {"base": final, "status": "dead"}
+    except urllib.error.HTTPError as error:
+        final = _origin(error.geturl()) or base
+        if error.code == 403 and final.startswith("https://"):
+            return {"base": final, "status": "alive"}
+        return {"base": final, "status": "dead"}
+    except Exception:
+        return {"base": base, "status": "dead"}
+    try:
+        data = json.loads(body.decode("utf-8", "ignore"))
+    except ValueError:
+        return {"base": final, "status": "dead"}
+    if not isinstance(data, dict):
+        return {"base": final, "status": "dead"}
+    namespaces = data.get("namespaces") or []
+    name = str(data.get("name") or "")
+    if (any(ns in namespaces for ns in ("f2m/v1", "film2media/v1"))
+            and ("film2media" in name.lower() or "\u0641\u06cc\u0644\u0645" in name)):
+        return {"base": final, "status": "wp"}
+    return {"base": final, "status": "dead"}
+
+
+def _refresh_f2m(source, mirror):
+    """Probe current pair, fall back to known mirrors. Returns (s, m, ok)."""
+    probed = {}
+
+    def probe(base):
+        key = _origin(base)
+        if key not in probed:
+            probed[key] = _probe_f2m(key)
+        return probed[key]
+
+    result = probe(source)
+    source_ok = result["status"] == "wp"
+    if source_ok:
+        source = result["base"]  # adopt redirect target (rotation)
+    else:
+        for candidate in F2M_CANDIDATES:
+            if _origin(candidate) == _origin(source):
+                continue
+            result = probe(candidate)
+            if result["status"] == "wp":
+                source = result["base"]
+                source_ok = True
+                break
+    # Mirror: keep the current one while it answers (wp or bot-wall) and
+    # is not the source itself; otherwise walk the preference list.
+    result = probe(mirror) if _origin(mirror) != _origin(source) else None
+    if result and result["status"] in ("wp", "alive") \
+            and _origin(result["base"]) != _origin(source):
+        mirror = result["base"]
+    else:
+        # No live mirror found. With a validated source the button opens
+        # the source post itself; when everything is dead, keep the
+        # last known mirror too (it may only be unreachable from here).
+        mirror = source if source_ok else mirror
+        for candidate in F2M_MIRROR_PREFERENCE:
+            if _origin(candidate) == _origin(source):
+                continue
+            result = probe(candidate)
+            if result["status"] in ("wp", "alive") \
+                    and _origin(result["base"]) != _origin(source):
+                mirror = result["base"]
+                break
+    return source, mirror, source_ok
+
+
+def film2media_bases(now=None):
+    """Current (source, mirror) Film2Media bases, rechecked once a day.
+
+    Lazy like donyaye_base: the first payload after the interval pays the
+    probe cost under a lock. Fail-safe: any failure keeps the last known
+    good pair (seeded with SOURCE/MIRROR) and retries in an hour; this
+    must never break the downloads payload.
+    """
+    now = time.time() if now is None else now
+    state = cache_get(F2M_STATE_KEY, 10 ** 9) or {}
+    source = state.get("source") or SOURCE
+    mirror = state.get("mirror") or MIRROR
+    interval = F2M_CHECK_INTERVAL if state.get("ok") else F2M_RETRY_INTERVAL
+    if state and now - (state.get("checkedAt") or 0) < interval:
+        return source, mirror
+    with _F2M_LOCK:
+        state = cache_get(F2M_STATE_KEY, 10 ** 9) or {}
+        source = state.get("source") or SOURCE
+        mirror = state.get("mirror") or MIRROR
+        interval = F2M_CHECK_INTERVAL if state.get("ok") else F2M_RETRY_INTERVAL
+        if state and now - (state.get("checkedAt") or 0) < interval:
+            return source, mirror
+        ok = False
+        try:
+            source, mirror, ok = _refresh_f2m(source, mirror)
+        except Exception:
+            ok = False
+        try:
+            cache_put(F2M_STATE_KEY, {"source": source, "mirror": mirror,
+                                      "checkedAt": now, "ok": ok})
+        except OSError:
+            pass
+        return source, mirror
 
 
 def _slug(text):
@@ -824,7 +997,7 @@ def _search(kind, query, refresh=False, deadline=None):
     if len(query) < 3:
         return []
     endpoint = "series" if kind == "series" else "posts"
-    url = SOURCE + "/wp-json/wp/v2/" + endpoint + "?" + urllib.parse.urlencode({
+    url = film2media_bases()[0] + "/wp-json/wp/v2/" + endpoint + "?" + urllib.parse.urlencode({
         "search": query, "per_page": 8,
         "_fields": "id,link,title,date,slug",
     })
@@ -879,9 +1052,9 @@ def fetch_candidate_content(candidate, kind, refresh=False, deadline=None):
         if cached is not None:
             return cached
     if post_id:
-        url = SOURCE + "/wp-json/wp/v2/%s/%s" % (endpoint, post_id)
+        url = film2media_bases()[0] + "/wp-json/wp/v2/%s/%s" % (endpoint, post_id)
     else:
-        url = SOURCE + "/wp-json/wp/v2/%s?%s" % (
+        url = film2media_bases()[0] + "/wp-json/wp/v2/%s?%s" % (
             endpoint, urllib.parse.urlencode({"slug": slug, "per_page": 1}))
     url += ("&" if "?" in url else "?") + "_fields=content,excerpt"
     status, _, body = _get(url, deadline=deadline)
@@ -1135,7 +1308,7 @@ def fetch_player_files(candidate, kind, refresh=False, deadline=None):
         if cached is not None:
             return cached
     for param in ("post_id", "id", "post"):
-        url = SOURCE + "/wp-json/f2m/v1/get_player_files?" + urllib.parse.urlencode({param: post_id})
+        url = film2media_bases()[0] + "/wp-json/f2m/v1/get_player_files?" + urllib.parse.urlencode({param: post_id})
         try:
             status, _, body = _get(url, headers, deadline=deadline)
         except SourceError:
@@ -1290,7 +1463,10 @@ def match_downloads(keys, refresh=False):
         out = {k: v for k, v in cached.items() if k != "cachedAt"}
         out.setdefault("key", key)
         source = out.get("source") if isinstance(out.get("source"), dict) else {}
-        if source.get("url") and not source.get("mirrorUrl"):
+        if source.get("url"):
+            # Cached payloads may carry a pre-rotation domain; rebase both
+            # URLs onto the current pair so buttons never open a dead host.
+            source["url"] = _rebase_url(source["url"], film2media_bases()[0])
             source["mirrorUrl"] = _mirror_url(source["url"])
         if not out.get("donyayeUrl") and not source.get("donyayeUrl"):
             title = source.get("title") or (out.get("query") or [None])[0]

@@ -34,7 +34,7 @@ from .catalog import (
 from .config import PORT, TMDB, TMDB_HEADERS, TMDB_TOKEN, UA
 from .config import ALLOWED_ORIGINS, METRICS_TOKEN, VERSION
 from .discover import discover, parse_discover_params
-from .downloads import MAX_KEYS, match_downloads
+from .downloads import MAX_KEYS, film2media_bases, match_downloads
 from .http import localized_collection, tmdb_get
 from .metrics import inc_error, inc_request, observe_latency, snapshot
 from .people import person_detail
@@ -155,7 +155,9 @@ class Handler(BaseHTTPRequestHandler):
                     items = fetch_showcase(force)
                 except Exception:
                     items = []
-                return self.send_json({"items": items, "source": "myf2ms.top"})
+                source_host = urllib.parse.urlsplit(
+                    film2media_bases()[0]).hostname or "myf2ms.top"
+                return self.send_json({"items": items, "source": source_host})
             if path == "/api/health":
                 tmdb_ok = bool(TMDB_TOKEN)
                 try:

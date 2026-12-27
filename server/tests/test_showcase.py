@@ -38,6 +38,7 @@ class _FakeResponse(io.BytesIO):
 
 def test_fetch_poster_image_caches_on_disk(tmp_path, monkeypatch):
     monkeypatch.setattr(sc, "CACHE_DIR", str(tmp_path))
+    monkeypatch.setattr(sc, "_current_source", lambda: sc.SOURCE)
     calls = []
     def fake_urlopen(request, timeout=0):
         calls.append(request.full_url)

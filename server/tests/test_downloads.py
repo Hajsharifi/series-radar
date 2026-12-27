@@ -21,6 +21,18 @@ sys.path.insert(0, str(ROOT))
 from series_radar import downloads as dl  # noqa: E402
 from series_radar import http as sr_http  # noqa: E402
 
+import pytest  # noqa: E402
+
+_REAL_F2M_BASES = dl.film2media_bases
+
+
+@pytest.fixture(autouse=True)
+def _stub_f2m_bases(monkeypatch):
+    """No test may probe the real Film2Media domains; the daily-check
+    tests below opt back into the real function with a fake probe."""
+    monkeypatch.setattr(dl, "film2media_bases",
+                        lambda now=None: (dl.SOURCE, dl.MIRROR))
+
 
 MOVIE_PAGE = (FIXTURES / "movie-odyssey.html").read_text(encoding="utf-8")
 SERIES_PAGE = (FIXTURES / "series-severance.html").read_text(encoding="utf-8")
@@ -689,3 +701,175 @@ def test_found_payload_has_top_level_donyaye_url(monkeypatch):
         "https://donyayeserial-new1.top/?s=Harry+Potter")
     assert payload["source"]["mirrorUrl"] == (
         "https://www.daneshpaz.top/series/harry-potter/")
+
+
+# --- Film2Media daily domain check -------------------------------------------
+
+def _f2m_env(monkeypatch, probes, state=None):
+    """Real film2media_bases over an in-memory state + fake probe map.
+
+    probes: {base: (final_base, status)}; unlisted bases probe "dead".
+    Returns (store, calls) where calls lists probed bases in order.
+    """
+    store = {}
+    if state:
+        store[dl.F2M_STATE_KEY] = state
+    calls = []
+    monkeypatch.setattr(dl, "film2media_bases", _REAL_F2M_BASES)
+    monkeypatch.setattr(dl, "cache_get", lambda key, ttl: store.get(key))
+    monkeypatch.setattr(dl, "cache_put",
+                        lambda key, data: store.__setitem__(key, data))
+
+    def fake_probe(base, timeout=10):
+        calls.append(base)
+        final, status = probes.get(base, (base, "dead"))
+        return {"base": final, "status": status}
+
+    monkeypatch.setattr(dl, "_probe_f2m", fake_probe)
+    return store, calls
+
+
+def test_f2m_healthy_pair_kept_and_not_reprobed_within_a_day(monkeypatch):
+    store, calls = _f2m_env(monkeypatch, {
+        dl.SOURCE: (dl.SOURCE, "wp"),
+        dl.MIRROR: (dl.MIRROR, "alive"),
+    })
+    assert dl.film2media_bases(now=1_000_000) == (dl.SOURCE, dl.MIRROR)
+    assert store[dl.F2M_STATE_KEY]["ok"] is True
+    probed = len(calls)
+    assert dl.film2media_bases(now=1_000_000 + 23 * 3600) == (dl.SOURCE, dl.MIRROR)
+    assert len(calls) == probed  # no refetch within 24h
+
+
+def test_f2m_redirect_to_new_domain_is_adopted(monkeypatch):
+    new = "https://www.newf2m.top"
+    store, _ = _f2m_env(monkeypatch, {
+        dl.SOURCE: (new, "wp"),  # old domain 301s to the rotated one
+        dl.MIRROR: (dl.MIRROR, "alive"),
+    })
+    assert dl.film2media_bases(now=1_000_000) == (new, dl.MIRROR)
+    assert store[dl.F2M_STATE_KEY]["source"] == new
+
+
+def test_f2m_dead_primary_falls_back_to_validated_mirror(monkeypatch):
+    store, _ = _f2m_env(monkeypatch, {
+        dl.SOURCE: (dl.SOURCE, "dead"),
+        "https://www.f2mhd.top": ("https://www.f2mhd.top", "wp"),
+        dl.MIRROR: (dl.MIRROR, "alive"),
+    })
+    assert dl.film2media_bases(now=1_000_000) == (
+        "https://www.f2mhd.top", dl.MIRROR)
+    assert store[dl.F2M_STATE_KEY]["ok"] is True
+
+
+def test_f2m_botwalled_primary_is_not_a_source(monkeypatch):
+    # 403 on wp-json too: alive for the button, but scraping must move.
+    _, _calls = _f2m_env(monkeypatch, {
+        dl.SOURCE: (dl.SOURCE, "alive"),
+        "https://www.f2mtv.top": ("https://www.f2mtv.top", "wp"),
+        dl.MIRROR: (dl.MIRROR, "alive"),
+    })
+    assert dl.film2media_bases(now=1_000_000)[0] == "https://www.f2mtv.top"
+
+
+def test_f2m_all_dead_keeps_last_known_and_retries_hourly(monkeypatch):
+    last = {"source": "https://www.lastf2m.top",
+            "mirror": "https://www.lastmirror.top",
+            "checkedAt": 0, "ok": True}
+    store, calls = _f2m_env(monkeypatch, {}, state=last)
+    assert dl.film2media_bases(now=1_000_000) == (
+        "https://www.lastf2m.top", "https://www.lastmirror.top")
+    assert store[dl.F2M_STATE_KEY]["ok"] is False
+    probed = len(calls)
+    dl.film2media_bases(now=1_000_000 + 1800)
+    assert len(calls) == probed  # still inside the 1h retry interval
+    dl.film2media_bases(now=1_000_000 + 2 * 3600)
+    assert len(calls) > probed  # retried after an hour, not a day
+
+
+def test_f2m_dead_mirror_walks_preference_then_source(monkeypatch):
+    _, _ = _f2m_env(monkeypatch, {
+        dl.SOURCE: (dl.SOURCE, "wp"),
+        dl.MIRROR: (dl.MIRROR, "dead"),
+        "https://www.behnegar.top": ("https://www.behnegar.top", "alive"),
+    })
+    assert dl.film2media_bases(now=1_000_000) == (
+        dl.SOURCE, "https://www.behnegar.top")
+    # Every mirror dead: button falls back to the source post itself.
+    _f2m_env(monkeypatch, {dl.SOURCE: (dl.SOURCE, "wp")})
+    assert dl.film2media_bases(now=2_000_000) == (dl.SOURCE, dl.SOURCE)
+
+
+def test_mirror_url_follows_current_mirror(monkeypatch):
+    monkeypatch.setattr(
+        dl, "film2media_bases",
+        lambda now=None: ("https://www.newf2m.top", "https://www.newmirror.top"))
+    assert dl._mirror_url("https://www.myf2ms.top/1/x/") == (
+        "https://www.newmirror.top/1/x/")
+
+
+class _FakeF2MResponse:
+    def __init__(self, body, url, status=200):
+        self._body, self._url, self.status = body, url, status
+    def __enter__(self):
+        return self
+    def __exit__(self, *args):
+        return False
+    def read(self, size=-1):
+        return self._body
+    def geturl(self):
+        return self._url
+
+
+def _probe_with(monkeypatch, outcome):
+    def fake_urlopen(request, timeout=0):
+        if isinstance(outcome, Exception):
+            raise outcome
+        return outcome
+    monkeypatch.setattr(dl.urllib.request, "urlopen", fake_urlopen)
+    return dl._probe_f2m("https://www.candidate.top")
+
+
+def test_probe_f2m_validates_namespace_and_name(monkeypatch):
+    import json as _json
+    good = _json.dumps({
+        "name": "\u0641\u06cc\u0644\u0645 2 \u0645\u062f\u06cc\u0627 Film2Media",
+        "namespaces": ["wp/v2", "f2m/v1", "film2media/v1"],
+    }).encode()
+    result = _probe_with(monkeypatch, _FakeF2MResponse(
+        good, "https://www.rotated.top/wp-json/"))
+    assert result == {"base": "https://www.rotated.top", "status": "wp"}
+
+
+def test_probe_f2m_rejects_impostors(monkeypatch):
+    import json as _json
+    # Lookalike WordPress: right name, no Film2Media namespaces.
+    impostor = _json.dumps({
+        "name": "Film2Media download", "namespaces": ["wp/v2"]}).encode()
+    assert _probe_with(monkeypatch, _FakeF2MResponse(
+        impostor, "https://www.candidate.top/wp-json/"))["status"] == "dead"
+    # Copied namespace, wrong site name.
+    wrong_name = _json.dumps({
+        "name": "Some Other Site", "namespaces": ["f2m/v1"]}).encode()
+    assert _probe_with(monkeypatch, _FakeF2MResponse(
+        wrong_name, "https://www.candidate.top/wp-json/"))["status"] == "dead"
+    # Parked domain / non-JSON.
+    assert _probe_with(monkeypatch, _FakeF2MResponse(
+        b"<html>domain for sale</html>",
+        "https://www.candidate.top/wp-json/"))["status"] == "dead"
+    # https -> http downgrade is never trusted, even with valid markers.
+    good = _json.dumps({
+        "name": "Film2Media", "namespaces": ["film2media/v1"]}).encode()
+    assert _probe_with(monkeypatch, _FakeF2MResponse(
+        good, "http://www.candidate.top/wp-json/"))["status"] == "dead"
+
+
+def test_probe_f2m_alive_and_dead_classes(monkeypatch):
+    import urllib.error as _err
+    assert _probe_with(monkeypatch, _err.HTTPError(
+        "https://www.candidate.top/wp-json/", 403, "Forbidden", {}, None)
+    )["status"] == "alive"
+    assert _probe_with(monkeypatch, _err.HTTPError(
+        "https://www.candidate.top/wp-json/", 404, "Not Found", {}, None)
+    )["status"] == "dead"
+    assert _probe_with(monkeypatch, _err.URLError("dns fail"))["status"] == "dead"

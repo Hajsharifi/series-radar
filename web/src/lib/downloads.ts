@@ -87,7 +87,7 @@ export interface DownloadSource {
   kind: "movie" | "series";
   title: string;
   url: string;
-  /** Same post on the daneshpaz.top mirror (opens in the phone browser). */
+  /** Same post on the current Film2Media mirror (opens in the phone browser). */
   mirrorUrl?: string;
   /** Search link on Donyaye Serial's current domain (checked daily
    *  from its Telegram channel bio; opens in the phone browser). */

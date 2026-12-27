@@ -19,7 +19,7 @@ import urllib.request
 from .cache import cache_get, cache_put
 from .config import CACHE_DIR, PUBLIC_API_BASE, UA
 
-SOURCE = "https://www.myf2ms.top"
+SOURCE = "https://www.myf2ms.top"  # seed only; see downloads.film2media_bases
 CACHE_KEY = "site_showcase_v2"
 TTL = 6 * 3600
 PER_ENDPOINT = 12
@@ -35,7 +35,34 @@ _LOCK = threading.Lock()
 _POSTER_PATH = re.compile(
     r"^/wp-content/uploads/[A-Za-z0-9][A-Za-z0-9/_.-]*\.(jpg|jpeg|png|webp)$"
 )
-_POSTER_HOSTS = {"www.myf2ms.top", "myf2ms.top"}
+# Every known Film2Media mirror host (downloads.F2M_CANDIDATES, with and
+# without www) plus whatever domain the daily check last validated, so
+# posters keep proxying after a rotation instead of hitting the CSP wall.
+_POSTER_HOSTS = {
+    "www.myf2ms.top", "myf2ms.top", "www.f2mhd.top", "f2mhd.top",
+    "www.f2mtv.top", "f2mtv.top", "www.myf2mi.top", "myf2mi.top",
+    "www.zarvaz.top", "zarvaz.top", "www.myf2m.info", "myf2m.info",
+    "www.daneshpaz.top", "daneshpaz.top", "www.behnegar.top",
+    "behnegar.top", "www.rayanvand.top", "rayanvand.top",
+}
+
+
+def _current_source():
+    from .downloads import film2media_bases
+    return film2media_bases()[0]
+
+
+def _poster_hosts():
+    hosts = set(_POSTER_HOSTS)
+    try:  # last validated source, read from state only (never probes here)
+        from .downloads import F2M_STATE_KEY
+        state = cache_get(F2M_STATE_KEY, 10 ** 9) or {}
+        host = urllib.parse.urlsplit(state.get("source") or "").hostname
+        if host:
+            hosts.add(host)
+    except Exception:
+        pass
+    return hosts
 POSTER_CACHE_TTL = 30 * 86400
 POSTER_MAX_BYTES = 5 * 1024 * 1024
 POSTER_CACHE_MAX_FILES = 300
@@ -51,7 +78,7 @@ def proxied_poster_url(poster):
         parsed = urllib.parse.urlparse(poster or "")
     except ValueError:
         return poster
-    if parsed.scheme in ("http", "https") and parsed.netloc in _POSTER_HOSTS \
+    if parsed.scheme in ("http", "https") and parsed.hostname in _poster_hosts() \
             and valid_poster_path(parsed.path):
         return "%s/api/showcase-image?path=%s" % (
             PUBLIC_API_BASE, urllib.parse.quote(parsed.path, safe=""))
@@ -86,7 +113,7 @@ def fetch_poster_image(path):
     except OSError:
         pass
     request = urllib.request.Request(
-        SOURCE + path, headers={"User-Agent": UA, "Accept": "image/*"})
+        _current_source() + path, headers={"User-Agent": UA, "Accept": "image/*"})
     with urllib.request.urlopen(request, timeout=20) as response:
         upstream_type = (response.headers.get("Content-Type") or "").split(";")[0]
         if upstream_type and not upstream_type.startswith("image/"):
@@ -125,7 +152,7 @@ def _fetch_posts(endpoint, kind):
         "order": "desc",
         "_embed": "wp:featuredmedia",
     })
-    url = SOURCE + "/wp-json/wp/v2/" + endpoint + "?" + query
+    url = _current_source() + "/wp-json/wp/v2/" + endpoint + "?" + query
     request = urllib.request.Request(
         url,
         headers={"User-Agent": UA + " SeriesRadar/1.0", "Accept": "application/json"},

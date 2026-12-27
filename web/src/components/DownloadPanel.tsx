@@ -268,7 +268,8 @@ export function DownloadLinksBody({ payload }: { payload: DownloadPayload }) {
 }
 
 /**
- * External source shortcuts: the same post on daneshpaz (when matched)
+ * External source shortcuts: the same post on the Film2Media mirror
+ * (when matched; the domain rotates, so the label follows mirrorUrl)
  * and a Donyaye Serial search (only needs the title, so it is offered
  * in every terminal state, including errors and empty results).
  */
@@ -280,6 +281,12 @@ function SourceButtons({
   donyayeUrl?: string;
 }) {
   if (!mirrorUrl && !donyayeUrl) return null;
+  let mirrorHost = "Film2Media";
+  try {
+    mirrorHost = new URL(mirrorUrl ?? "").hostname.replace(/^www\./, "");
+  } catch {
+    // keep the generic label for a malformed mirrorUrl
+  }
   return (
     <div className="flex flex-wrap gap-2">
       {mirrorUrl && (
@@ -288,7 +295,7 @@ function SourceButtons({
           onClick={() => openExternalUrl(mirrorUrl)}
           className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-400/12 px-3 py-1.5 text-caption font-semibold text-emerald-200 hover:text-white"
         >
-          باز کردن در daneshpaz
+          باز کردن در {mirrorHost}
           <ExternalLink className="h-3.5 w-3.5" strokeWidth={1.8} />
         </button>
       )}
