@@ -6,7 +6,7 @@ import { apiUrl } from "./api";
  *
  * Every card asks this store for its own title; the store debounces and
  * dedupes those asks into one /api/availability request per screen (chunked
- * at 40), caches answers in memory + localStorage, and never lets a failure
+ * at 12, so the first cards badge first), caches answers in memory + localStorage, and never lets a failure
  * break a list — an unknown title simply shows no badge.
  */
 
@@ -37,7 +37,7 @@ const STORAGE_KEY = "sr-availability-v1";
 const FRESH_MS = 3 * 60 * 60 * 1000;
 const ERROR_RETRY_MS = 5 * 60 * 1000;
 const DEBOUNCE_MS = 200;
-const CHUNK = 40;
+const CHUNK = 12;
 const MAX_PERSISTED = 500;
 
 const cache = new Map<string, CacheEntry>();

@@ -53,9 +53,13 @@ describe("availability store", () => {
     requestAvailability("movie", 693134);
     await vi.advanceTimersByTimeAsync(300);
 
-    expect(fetchMock).toHaveBeenCalledTimes(1);
-    const url = fetchMock.mock.calls[0][0] as string;
-    expect(decodeURIComponent(url.split("items=")[1]).split(",")).toHaveLength(21);
+    // 21 unique titles in chunks of 12; the duplicate ask adds nothing.
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    const asked = fetchMock.mock.calls.flatMap((call) =>
+      decodeURIComponent((call[0] as string).split("items=")[1]).split(","),
+    );
+    expect(asked).toHaveLength(21);
+    expect(new Set(asked).size).toBe(21);
     expect(peekAvailability("tv", 1)).toMatchObject({ dub: true, sub: false });
     expect(peekAvailability("movie", 693134)).toMatchObject({ dub: true });
   });
@@ -66,12 +70,12 @@ describe("availability store", () => {
 
     for (let id = 1; id <= 85; id += 1) requestAvailability("movie", id);
     await vi.advanceTimersByTimeAsync(300);
-    expect(fetchMock).toHaveBeenCalledTimes(3); // 40 + 40 + 5
+    expect(fetchMock).toHaveBeenCalledTimes(8); // chunks of 12: 12*7 + 1
 
     // Unanswered ids are remembered as failures, not refetched per render.
     requestAvailability("movie", 1);
     await vi.advanceTimersByTimeAsync(300);
-    expect(fetchMock).toHaveBeenCalledTimes(3);
+    expect(fetchMock).toHaveBeenCalledTimes(8);
     expect(peekAvailability("movie", 1)).toBeUndefined();
   });
 
