@@ -241,6 +241,25 @@ def test_ccloud_availability_season_index_layout():
     assert found["latestSub"] is True
 
 
+def test_ccloud_availability_latest_episode_kinds_imply_title_badges():
+    # Flat files are dub-only; the season index also has the subbed latest
+    # episode. The title-level badge must not contradict the episode answer.
+    search = {"posters": [{"id": 9, "title": "Severance", "year": 2022,
+                           "type": "serie",
+                           "sources": [{"quality": "720 دوبله",
+                                        "url": "https://files.example/Severance.S02E01.720.mkv"}]}]}
+    seasons = [{"title": "فصل دوم 1080 زیرنویس",
+                "episodes": [{"title": "قسمت 1",
+                              "sources": [{"url": "https://files.example/s2e1.mkv"}]}]}]
+
+    def fetch(path):
+        return search if "/api/search/" in path else seasons
+
+    found = src.ccloud_availability(
+        "Severance", 2022, "tv", {"season": 2, "episode": 1}, fetch=fetch)
+    assert found == {"dub": True, "sub": True, "latestDub": True, "latestSub": True}
+
+
 def test_ccloud_availability_no_match_is_negative_not_error():
     found = src.ccloud_availability(
         "Nonexistent Title", 2024, "movie", fetch=lambda path: MOVIE_SEARCH)

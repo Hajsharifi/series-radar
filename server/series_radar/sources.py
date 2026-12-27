@@ -330,10 +330,14 @@ def ccloud_availability(title, year, media_type, latest=None, fetch=None):
             dub, sub = dub or found_dub, sub or found_sub
             if media_type == "tv" and season and episode:
                 episode_dub, episode_sub = _kinds_of(episode_files(poster, season, episode))
-                if not (episode_dub or episode_sub):
-                    episode_dub, episode_sub = _kinds_of(
+                if not (episode_dub and episode_sub):
+                    # Dub and sub often live in different layouts (flat files
+                    # vs season index); union both for the latest episode.
+                    index_dub, index_sub = _kinds_of(
                         _season_index_files(poster.get("id"), season, episode, fetch)
                     )
+                    episode_dub = episode_dub or index_dub
+                    episode_sub = episode_sub or index_sub
                 latest_dub = latest_dub or episode_dub
                 latest_sub = latest_sub or episode_sub
         elif media_type == "tv":
@@ -351,9 +355,11 @@ def ccloud_availability(title, year, media_type, latest=None, fetch=None):
                 )
                 latest_dub = latest_dub or episode_dub
                 latest_sub = latest_sub or episode_sub
+    # The latest episode is part of the title: its kinds imply the badges,
+    # even when they came from the season-index layout rather than flat files.
     return {
-        "dub": dub,
-        "sub": sub,
+        "dub": dub or latest_dub,
+        "sub": sub or latest_sub,
         "latestDub": latest_dub,
         "latestSub": latest_sub,
     }
@@ -583,7 +589,7 @@ def _availability_ttl(entry, now):
 
 
 def _availability_one(media_type, tmdb_id):
-    cache_key = "availability_v1_%s_%d" % (media_type, tmdb_id)
+    cache_key = "availability_v2_%s_%d" % (media_type, tmdb_id)
     now = time.time()
     cached = cache_get(cache_key, AVAILABILITY_POSITIVE_TTL)
     if isinstance(cached, dict) and cached.get("checkedEpoch"):
