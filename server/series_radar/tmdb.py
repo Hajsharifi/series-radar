@@ -307,15 +307,32 @@ def tv_detail(show_id, force=False):
 
 
 def similar_items(kind, item_id):
-    """12 similar titles, localized with English fallback."""
-    data = localized_collection(
-        "/%s/%s/recommendations" % (kind, item_id),
-        {"page": 1},
-        cache_ttl=86400,
-        cache_key_extra="similar_%s_%s" % (kind, item_id),
-    )
-    return [norm_movie(item) if kind == "movie" else norm_tv_show(item)
-            for item in (data.get("results") or [])[:12]]
+    """12 similar titles («شبیه این»), localized with English fallback.
+
+    TMDB recommendations first; when a title has none (common for obscure
+    or very new titles) fall back to the /similar endpoint so the row is
+    rarely empty. The title itself and duplicates are dropped.
+    """
+    norm = norm_movie if kind == "movie" else norm_tv_show
+    for suffix in ("recommendations", "similar"):
+        data = localized_collection(
+            "/%s/%s/%s" % (kind, item_id, suffix),
+            {"page": 1},
+            cache_ttl=86400,
+            cache_key_extra="similar_%s_%s_%s" % (kind, item_id, suffix),
+        )
+        items, seen = [], set()
+        for raw in data.get("results") or []:
+            item = norm(raw)
+            if not item.get("id") or item["id"] == item_id or item["id"] in seen:
+                continue
+            seen.add(item["id"])
+            items.append(item)
+            if len(items) >= 12:
+                break
+        if items:
+            return items
+    return []
 
 
 def localized_season(show_id, season_number):

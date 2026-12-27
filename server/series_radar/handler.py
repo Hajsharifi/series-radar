@@ -33,6 +33,7 @@ from .catalog import (
 )
 from .config import PORT, TMDB, TMDB_HEADERS, TMDB_TOKEN, UA
 from .config import ALLOWED_ORIGINS, METRICS_TOKEN, VERSION
+from .discover import discover, parse_discover_params
 from .downloads import MAX_KEYS, match_downloads
 from .http import localized_collection, tmdb_get
 from .metrics import inc_error, inc_request, observe_latency, snapshot
@@ -416,6 +417,10 @@ class Handler(BaseHTTPRequestHandler):
                 shows = [norm_tv_show(item) for item in (data.get("results") or [])[:20]]
                 shows = enrich_tv_meta(shows, include_omdb=False)
                 return self.send_json({"results": shows})
+            if path == "/api/discover":
+                # Advanced search/discover: genre/year/TMDB-rating/sort plus
+                # bounded dub/sub-only filtering (see discover.py caps).
+                return self.send_json(discover(parse_discover_params(flat_query)))
             if path == "/api/movies/discover":
                 params = dict(flat_query)
                 params.pop("refresh", None)

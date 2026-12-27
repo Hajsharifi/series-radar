@@ -35,6 +35,7 @@ import { JalaliSpans } from "../components/DateChip";
 import { CreditsSection } from "../components/CreditsSection";
 import { DownloadPanel } from "../components/DownloadPanel";
 import { SourcesPanel } from "../components/SourcesPanel";
+import { SimilarRow } from "../components/SimilarRow";
 import { movieDownloadKey } from "../lib/downloads";
 import { getMovieRemovals } from "../lib/movie-removals";
 import { API_BASE } from "../lib/api";
@@ -457,22 +458,7 @@ export function MovieDetailsPage() {
         </div>
       </article>
 
-      {(similarQuery.data?.items?.length ?? 0) > 0 && (
-        <section className="space-y-3">
-          <h2 className="text-title text-white">عنوانهای مشابه</h2>
-          <div className="sr-hide-scrollbar -mx-4 flex gap-3 overflow-x-auto px-4 pb-1">
-            {similarQuery.data!.items.map((item) => (
-              <Link key={item.id} to={`/movie/${item.id}`} className="sr-no-tap w-[120px] shrink-0">
-                <MoviePoster movie={item} className="aspect-[2/3] w-full" />
-                <p className="mt-1 line-clamp-2 text-caption font-semibold text-white" dir="auto">{item.title}</p>
-                {item.originalTitle && item.originalTitle !== item.title && (
-                  <p className="truncate text-micro text-muted" dir="auto">{item.originalTitle}</p>
-                )}
-              </Link>
-            ))}
-          </div>
-        </section>
-      )}
+      <SimilarRow type="movie" items={similarQuery.data?.items ?? []} />
 
       <p className="text-caption leading-relaxed text-muted">
         دادهٔ این صفحه از TMDB می‌آید و ممکن است تاریخ‌های انتشار بعد از اعلام رسمی تغییر کنند.

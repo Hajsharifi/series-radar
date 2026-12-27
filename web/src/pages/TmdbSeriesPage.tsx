@@ -11,6 +11,7 @@ import { Poster } from "../components/Poster";
 import { CreditsSection } from "../components/CreditsSection";
 import { DownloadPanel } from "../components/DownloadPanel";
 import { SourcesPanel } from "../components/SourcesPanel";
+import { SimilarRow } from "../components/SimilarRow";
 import { seriesDownloadKey } from "../lib/downloads";
 import { posterProxyUrl } from "../lib/poster";
 import type { CastMember } from "../types";
@@ -444,25 +445,7 @@ export default function TmdbSeriesPage() {
         )}
       </section>
 
-      {similar.length > 0 && (
-        <section className="space-y-3">
-          <h2 className="text-title text-white">عنوانهای مشابه</h2>
-          <div className="sr-hide-scrollbar -mx-4 flex gap-3 overflow-x-auto px-4 pb-1">
-            {similar.map((item) => (
-              <Link key={item.id} to={`/tv/${item.id}`} className="sr-no-tap w-[120px] shrink-0">
-                <Poster
-                  show={{ id: item.id, title: item.title, posterPath: item.posterPath, posterOriginal: item.backdropPath, category: "returning", source: "tmdb" }}
-                  className="aspect-[2/3] w-full"
-                />
-                <p className="mt-1 line-clamp-2 text-caption font-semibold text-white" dir="auto">{item.title}</p>
-                {item.originalTitle && item.originalTitle !== item.title && (
-                  <p className="truncate text-micro text-muted" dir="auto">{item.originalTitle}</p>
-                )}
-              </Link>
-            ))}
-          </div>
-        </section>
-      )}
+      <SimilarRow type="tv" items={similar} />
     </div>
   );
 }

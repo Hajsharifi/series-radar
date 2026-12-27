@@ -34,6 +34,8 @@ export const STORAGE_KEYS = {
   movieRemovals: "sr:movie-removals:v1",
   movieRemovalsDismissed: "sr:movie-removals-dismissed:v1",
   searchHistory: "sr:search-history:v1",
+  /** Last advanced-search filters, restored on the search page. */
+  searchFilters: "sr:search-filters:v1",
   /** Download links already notified about, so a link only alerts once. */
   downloadsSeen: "sr:downloads:seen:v1",
   /** Showcases the user dismissed. */
@@ -82,7 +84,11 @@ export const PERSONAL_KEYS: readonly string[] = [
 ];
 
 /** Preferences, not user content: resetting them restores defaults. */
-export const PREFERENCE_KEYS: readonly string[] = [STORAGE_KEYS.settings, STORAGE_KEYS.amoled];
+export const PREFERENCE_KEYS: readonly string[] = [
+  STORAGE_KEYS.settings,
+  STORAGE_KEYS.amoled,
+  STORAGE_KEYS.searchFilters,
+];
 
 /** Cached responses and per-URL prefixes. Dropping them only costs a refetch. */
 export const CACHE_KEYS: readonly string[] = [

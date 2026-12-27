@@ -1,15 +1,25 @@
 import { useState, useEffect, useCallback } from "react";
 import { useSearchParams, Link } from "react-router-dom";
 import {
-  useLiveSearch,
-  useAdvancedSearch,
-  type SearchFilters,
+  useDiscoverSearch,
+  useSearchSuggestion,
   type SearchResult,
-  ALL_GENRES,
+} from "../hooks/useSearch";
+import {
+  DEFAULT_SEARCH_FILTERS,
   RATING_OPTIONS,
   SORT_OPTIONS,
+  filtersFromParams,
+  filtersToParams,
+  genresForType,
   getGenreName,
-} from "../hooks/useSearch";
+  hasActiveFilters,
+  loadPersistedFilters,
+  persistFilters,
+  toggleGenre,
+  type SearchFilters,
+  type SearchMediaType,
+} from "../lib/search-filters";
 import { Poster } from "../components/Poster";
 import { EmptyState, SkeletonCards } from "../components/StateViews";
 import { SearchX, SlidersHorizontal, Star } from "lucide-react";
@@ -20,73 +30,58 @@ import { movieStage, movieStageLabel, tehranTodayISO } from "../lib/movies";
 import type { Movie } from "../types";
 import { AvailabilityBadgeRow } from "../components/AvailabilityBadges";
 
+const YEARS = Array.from({ length: 57 }, (_, i) => 2026 - i);
+
 export default function SearchPage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const [query, setQuery] = useState(searchParams.get("q") || "");
-  const [type, setTypeState] = useState<"movie" | "tv" | "all">(
-    (searchParams.get("type") as "movie" | "tv" | "all") || "all",
+  // URL params win (shared link); otherwise restore the last used filters.
+  const [filters, setFilters] = useState<SearchFilters>(
+    () => filtersFromParams(searchParams) ?? loadPersistedFilters(),
   );
-  const [filters, setFilters] = useState<SearchFilters>(() => ({
-    query: searchParams.get("q") || "",
-    type: (searchParams.get("type") as "movie" | "tv" | "all") || "all",
-    genre: searchParams.get("genre") || "",
-    year: searchParams.get("year") || "",
-    rating: searchParams.get("rating") || "",
-    status: "",
-    network: "",
-    sortBy: "popularity",
-    sortOrder: "desc",
-  }));
   const [showFilters, setShowFilters] = useState(false);
   const [history, remember, clearHistory] = useSearchHistory();
 
-  // Keep type and filters in sync so chips affect BOTH live search and discover.
-  const setType = (t: "movie" | "tv" | "all") => {
-    setTypeState(t);
-    setFilters((prev) => ({ ...prev, type: t }));
-  };
-
   const catalog = useMovieCatalog();
-  const live = useLiveSearch(query, type);
-  const suggestion = live.suggestion;
-  const advanced = useAdvancedSearch(filters);
+  const { suggestion } = useSearchSuggestion(query, filters.type);
+  const discover = useDiscoverSearch(filters, query);
 
   const isLive = query.trim().length >= 2;
-  const results: SearchResult[] = isLive
-    ? live.results
-    : (advanced.data?.pages.flatMap((p: { items: SearchResult[] }) => p.items) || []);
-  const loading = isLive ? live.isFetching : advanced.isFetching;
-  const error = isLive ? live.isError : advanced.isError;
-  const canLoadMore = !isLive && Boolean(advanced.hasNextPage);
-  const loadingMore = advanced.isFetchingNextPage;
+  const pages = discover.data?.pages ?? [];
+  const results: SearchResult[] = pages.flatMap((page) => page.items);
+  const loading = discover.isFetching && !discover.isFetchingNextPage;
+  const error = discover.isError;
+  const canLoadMore = Boolean(discover.hasNextPage);
+  const loadingMore = discover.isFetchingNextPage;
+  const partial = pages.some((page) => page.partial);
+  const filterNotApplied = pages.some((page) => !page.availabilityFilterApplied);
+  const poolChecked = pages.reduce((sum, page) => sum + (page.poolChecked || 0), 0);
+  const active = hasActiveFilters(filters);
 
-  const hasActiveFilters = Boolean(filters.genre || filters.year || filters.rating);
-
-  // URL sync for shareable links + back button support.
+  // Persist last filters locally + mirror into the URL for share/back.
   useEffect(() => {
-    const params = new URLSearchParams();
-    if (query.trim()) params.set("q", query.trim());
-    if (type !== "all") params.set("type", type);
-    if (filters.genre) params.set("genre", filters.genre);
-    if (filters.year) params.set("year", filters.year);
-    if (filters.rating) params.set("rating", filters.rating);
-    setSearchParams(params, { replace: true });
-  }, [query, type, filters.genre, filters.year, filters.rating, setSearchParams]);
+    persistFilters(filters);
+  }, [filters]);
+  useEffect(() => {
+    setSearchParams(filtersToParams(filters, query), { replace: true });
+  }, [query, filters, setSearchParams]);
 
-  // When user types a query, filters become irrelevant (live search takes over);
-  // when user clears the query, discover results come back with the active filters.
-  const update = useCallback(<K extends keyof SearchFilters>(key: K, value: SearchFilters[K]) => {
-    setFilters((prev) => ({ ...prev, [key]: value }));
-  }, []);
+  const update = useCallback(
+    <K extends keyof SearchFilters>(key: K, value: SearchFilters[K]) => {
+      setFilters((prev) => ({ ...prev, [key]: value }));
+    },
+    [],
+  );
 
   const clearAll = () => {
     setQuery("");
-    setTypeState("all");
-    setFilters({
-      query: "", type: "all", genre: "", year: "", rating: "",
-      status: "", network: "", sortBy: "popularity", sortOrder: "desc",
-    });
+    setFilters({ ...DEFAULT_SEARCH_FILTERS });
   };
+
+  const chip = (selected: boolean) =>
+    `shrink-0 rounded-lg px-2.5 py-1 text-caption ${
+      selected ? "bg-white/15 text-white" : "bg-white/5 text-muted"
+    }`;
 
   return (
     <div className="space-y-5">
@@ -97,11 +92,10 @@ export default function SearchPage() {
             هر چه دنبالش هستید، <span className="text-amber-300">اینجا</span>
           </h1>
           <p className="mt-1.5 text-xs leading-relaxed text-muted">
-            فیلم و سریال را جستجو کنید یا با فیلترها کشف کنید.
+            فیلم و سریال را جستجو کنید یا با فیلترها کشف کنید؛ فیلترها روی نتیجهٔ جستجو هم اعمال می‌شوند.
           </p>
         </div>
 
-        {/* Search box */}
         <div className="relative">
           <input
             type="search"
@@ -162,15 +156,15 @@ export default function SearchPage() {
           </div>
         )}
 
-        {/* Type chips + filter toggle */}
         <div className="flex flex-wrap items-center gap-2">
-          {(["all", "movie", "tv"] as const).map((t) => (
+          {(["all", "movie", "tv"] as SearchMediaType[]).map((t) => (
             <button
               key={t}
               type="button"
-              onClick={() => setType(t)}
+              onClick={() => update("type", t)}
+              aria-pressed={filters.type === t}
               className={`sr-no-tap rounded-full px-3.5 py-1.5 text-xs font-semibold transition ${
-                type === t ? "bg-amber-400 text-ink-950" : "border border-white/10 bg-white/5 text-ink-300"
+                filters.type === t ? "bg-amber-400 text-ink-950" : "border border-white/10 bg-white/5 text-ink-300"
               }`}
             >
               {t === "all" ? "همه" : t === "movie" ? "فیلم" : "سریال"}
@@ -179,105 +173,194 @@ export default function SearchPage() {
           <button
             type="button"
             onClick={() => setShowFilters((v) => !v)}
-            className={`sr-no-tap mr-auto rounded-full px-3.5 py-1.5 text-xs font-semibold transition ${
-              showFilters || hasActiveFilters
+            aria-expanded={showFilters}
+            className={`sr-no-tap mr-auto inline-flex items-center gap-1 rounded-full px-3.5 py-1.5 text-xs font-semibold transition ${
+              showFilters || active
                 ? "bg-sky-400/20 text-sky-200 ring-1 ring-sky-400/40"
                 : "border border-white/10 bg-white/5 text-ink-300"
             }`}
           >
             <SlidersHorizontal className="h-3.5 w-3.5" strokeWidth={1.8} />
-            فیلترها {hasActiveFilters ? "•" : ""}
+            فیلترها {active ? "•" : ""}
           </button>
         </div>
 
-        {/* Filter panel: ژانر / سال / امتیاز / مرتبسازی */}
         {showFilters && (
           <div className="space-y-3 rounded-card border border-edge/10 bg-black/20 p-3">
             <div className="flex flex-wrap items-center gap-1.5">
-              <span className="w-16 shrink-0 text-caption text-muted">ژانر</span>
+              <span className="w-20 shrink-0 text-caption text-muted">نسخهٔ فارسی</span>
+              <button
+                type="button"
+                aria-pressed={filters.dubOnly}
+                onClick={() => update("dubOnly", !filters.dubOnly)}
+                className={chip(filters.dubOnly)}
+              >
+                فقط دوبله‌دار
+              </button>
+              <button
+                type="button"
+                aria-pressed={filters.subOnly}
+                onClick={() => update("subOnly", !filters.subOnly)}
+                className={chip(filters.subOnly)}
+              >
+                فقط زیرنویس‌چسبیده‌دار
+              </button>
+            </div>
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="w-20 shrink-0 text-caption text-muted">ژانر</span>
               <div className="sr-hide-scrollbar flex flex-1 gap-1.5 overflow-x-auto">
-                <button type="button" onClick={() => update("genre", "")} className={`shrink-0 rounded-lg px-2.5 py-1 text-caption ${!filters.genre ? "bg-white/15 text-white" : "bg-white/5 text-muted"}`}>همه</button>
-                {ALL_GENRES.map((g) => (
-                  <button key={g.id} type="button" onClick={() => update("genre", String(g.id))} className={`shrink-0 rounded-lg px-2.5 py-1 text-caption ${filters.genre === String(g.id) ? "bg-white/15 text-white" : "bg-white/5 text-muted"}`}>
+                {genresForType(filters.type).map((g) => (
+                  <button
+                    key={g.id}
+                    type="button"
+                    aria-pressed={filters.genres.includes(g.id)}
+                    onClick={() => update("genres", toggleGenre(filters.genres, g.id))}
+                    className={chip(filters.genres.includes(g.id))}
+                  >
                     {g.name}
                   </button>
                 ))}
               </div>
             </div>
             <div className="flex flex-wrap items-center gap-1.5">
-              <span className="w-16 shrink-0 text-caption text-muted">سال</span>
-              <div className="sr-hide-scrollbar flex flex-1 gap-1.5 overflow-x-auto">
-                <button type="button" onClick={() => update("year", "")} className={`shrink-0 rounded-lg px-2.5 py-1 text-caption ${!filters.year ? "bg-white/15 text-white" : "bg-white/5 text-muted"}`}>همه</button>
-                {Array.from({ length: 15 }, (_, i) => 2026 - i).map((y) => (
-                  <button key={y} type="button" onClick={() => update("year", String(y))} className={`shrink-0 rounded-lg px-2.5 py-1 text-caption tabular-nums ${filters.year === String(y) ? "bg-white/15 text-white" : "bg-white/5 text-muted"}`}>
-                    {toPersianDigits(String(y))}
-                  </button>
-                ))}
-              </div>
+              <span className="w-20 shrink-0 text-caption text-muted">سال انتشار</span>
+              <label className="flex items-center gap-1 text-caption text-muted">
+                از
+                <select
+                  aria-label="سال انتشار از"
+                  value={filters.yearFrom}
+                  onChange={(e) => update("yearFrom", e.target.value)}
+                  className="rounded-lg bg-white/5 px-2 py-1 text-caption text-white"
+                >
+                  <option value="">همه</option>
+                  {YEARS.map((y) => (
+                    <option key={y} value={y}>{toPersianDigits(String(y))}</option>
+                  ))}
+                </select>
+              </label>
+              <label className="flex items-center gap-1 text-caption text-muted">
+                تا
+                <select
+                  aria-label="سال انتشار تا"
+                  value={filters.yearTo}
+                  onChange={(e) => update("yearTo", e.target.value)}
+                  className="rounded-lg bg-white/5 px-2 py-1 text-caption text-white"
+                >
+                  <option value="">همه</option>
+                  {YEARS.map((y) => (
+                    <option key={y} value={y}>{toPersianDigits(String(y))}</option>
+                  ))}
+                </select>
+              </label>
             </div>
             <div className="flex flex-wrap items-center gap-1.5">
-              <span className="w-16 shrink-0 text-caption text-muted">امتیاز</span>
+              <span className="w-20 shrink-0 text-caption text-muted">امتیاز TMDB</span>
               <div className="flex flex-1 gap-1.5">
                 {RATING_OPTIONS.map((opt) => (
-                  <button key={opt.value} type="button" onClick={() => update("rating", opt.value)} className={`rounded-lg px-2.5 py-1 text-caption ${filters.rating === opt.value ? "bg-white/15 text-white" : "bg-white/5 text-muted"}`}>
-                    {opt.label}
-                  </button>
-                ))}
-              </div>
-            </div>
-            <div className="flex flex-wrap items-center gap-1.5">
-              <span className="w-16 shrink-0 text-caption text-muted">مرتبسازی</span>
-              <div className="flex flex-1 flex-wrap gap-1.5">
-                {SORT_OPTIONS.map((opt) => (
                   <button
                     key={opt.value}
                     type="button"
-                    onClick={() => { update("sortBy", opt.value); update("sortOrder", "desc"); }}
-                    className={`rounded-lg px-2.5 py-1 text-caption ${filters.sortBy === opt.value ? "bg-white/15 text-white" : "bg-white/5 text-muted"}`}
+                    aria-pressed={filters.rating === opt.value}
+                    onClick={() => update("rating", opt.value)}
+                    className={chip(filters.rating === opt.value)}
                   >
                     {opt.label}
                   </button>
                 ))}
               </div>
             </div>
-            {(hasActiveFilters || query) && (
-              <button type="button" onClick={clearAll} className="text-caption text-amber-400">پاک کردن همه</button>
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="w-20 shrink-0 text-caption text-muted">مرتب‌سازی</span>
+              <div className="flex flex-1 flex-wrap gap-1.5">
+                {SORT_OPTIONS.map((opt) => (
+                  <button
+                    key={opt.value}
+                    type="button"
+                    aria-pressed={filters.sort === opt.value}
+                    onClick={() => update("sort", opt.value)}
+                    className={chip(filters.sort === opt.value)}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+            {(active || query) && (
+              <button type="button" onClick={clearAll} className="text-caption text-amber-400">
+                پاک کردن همهٔ فیلترها
+              </button>
             )}
           </div>
         )}
       </header>
 
-      {/* Results */}
       <section className="space-y-3">
         <div className="flex items-center justify-between gap-2">
           <h2 className="text-sm font-bold text-white">
-            {isLive
-              ? loading ? "در حال جستجو…" : `${toPersianDigits(results.length)} نتیجه`
-              : loading ? "در حال بارگذاری…" : `${toPersianDigits(results.length)} عنوان`}
+            {loading && results.length === 0
+              ? "در حال بارگذاری…"
+              : `${toPersianDigits(results.length)} نتیجه`}
           </h2>
-          {!isLive && !loading && (
+          {!loading && (
             <span className="text-caption text-muted">
-              {hasActiveFilters ? "نتایج فیلترشده" : "پربازدیدترینها"}
+              {isLive
+                ? active
+                  ? "جستجو + فیلتر"
+                  : "نتیجهٔ جستجو"
+                : active
+                  ? "نتایج فیلترشده"
+                  : "محبوب‌ترین‌ها"}
             </span>
           )}
         </div>
 
+        {(filters.dubOnly || filters.subOnly) && poolChecked > 0 && !filterNotApplied && (
+          <p className="text-caption leading-relaxed text-muted">
+            فیلتر دوبله/زیرنویس روی {toPersianDigits(poolChecked)} عنوان برترِ همین فیلترها بررسی شد؛
+            با «بارگذاری بیشتر» عنوان‌های بعدی هم بررسی می‌شوند.
+          </p>
+        )}
+        {filterNotApplied && (
+          <p className="rounded-xl border border-amber-400/25 bg-amber-500/10 px-3 py-2 text-xs text-amber-200">
+            بررسی دوبله/زیرنویس فعلاً در دسترس نیست؛ نتایج بدون این فیلتر نشان داده می‌شوند.
+          </p>
+        )}
+        {!filterNotApplied && partial && (
+          <p className="rounded-xl border border-amber-400/25 bg-amber-500/10 px-3 py-2 text-xs text-amber-200">
+            وضعیت دوبله/زیرنویس بعضی عنوان‌ها مشخص نشد؛ نتیجه ممکن است کامل نباشد.
+          </p>
+        )}
         {error && (
           <div className="rounded-xl border border-amber-400/25 bg-amber-500/10 px-3 py-2 text-xs text-amber-200">
             ارتباط با سرور برقرار نشد — دوباره تلاش کنید.
           </div>
         )}
 
-        {loading ? (
+        {loading && results.length === 0 ? (
           <SkeletonCards count={6} />
         ) : results.length === 0 ? (
           <EmptyState
             icon={<SearchX className="h-5 w-5" strokeWidth={1.8} />}
             title="نتیجه‌ای پیدا نشد"
-            description={isLive ? "عبارت دیگری امتحان کنید یا فیلترها را تغییر دهید." : "فیلترها را پاک کنید."}
+            description={
+              filters.dubOnly || filters.subOnly
+                ? "در عنوان‌های بررسی‌شده نسخهٔ فارسی پیدا نشد؛ فیلترها را کمتر کنید یا «بارگذاری بیشتر» را بزنید."
+                : "عبارت دیگری امتحان کنید یا فیلترها را تغییر دهید."
+            }
             compact
           />
-        ) : (
+        ) : null}
+        {results.length === 0 && canLoadMore && !loading && (
+          <button
+            type="button"
+            onClick={() => discover.fetchNextPage()}
+            disabled={loadingMore}
+            className="w-full rounded-xl border border-edge/10 bg-panel/60 py-2.5 text-xs font-semibold text-ink-200 active:bg-white/5 disabled:opacity-60"
+          >
+            {loadingMore ? "در حال بررسی عنوان‌های بعدی…" : "بررسی عنوان‌های بعدی"}
+          </button>
+        )}
+        {results.length > 0 && !(loading && results.length === 0) ? (
           <>
             <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
               {results.map((item, i) => (
@@ -287,7 +370,7 @@ export default function SearchPage() {
             {canLoadMore && (
               <button
                 type="button"
-                onClick={() => advanced.fetchNextPage()}
+                onClick={() => discover.fetchNextPage()}
                 disabled={loadingMore}
                 className="mt-3 w-full rounded-xl border border-edge/10 bg-panel/60 py-2.5 text-xs font-semibold text-ink-200 active:bg-white/5 disabled:opacity-60"
               >
@@ -295,14 +378,13 @@ export default function SearchPage() {
               </button>
             )}
           </>
-        )}
+        ) : null}
       </section>
     </div>
   );
 }
 
 function SearchResultCard({ item, byId }: { item: SearchResult; byId: Map<number, Movie> }) {
-  // Explicit mediaType from API; fall back to field presence only as last resort.
   const isTV = item.mediaType
     ? item.mediaType === "tv"
     : Boolean(item.firstAirDate && !item.releaseDate);
@@ -311,8 +393,6 @@ function SearchResultCard({ item, byId }: { item: SearchResult; byId: Map<number
     ? item.genres.slice(0, 2).join(" · ")
     : (item.genreIds ?? []).slice(0, 2).map(getGenreName).join(" · ");
 
-  // Use verified stage data when the film is in a movie list. For other search
-  // results only claim what the release date can prove - never a false "waiting".
   const known = !isTV ? byId.get(item.id) : undefined;
   const stage = known ? movieStage(known) : null;
   const upcomingByDate = !isTV && Boolean(item.releaseDate && item.releaseDate > tehranTodayISO());
@@ -321,8 +401,8 @@ function SearchResultCard({ item, byId }: { item: SearchResult; byId: Map<number
     : stage
       ? movieStageLabel(stage)
       : upcomingByDate
-        ? "بهزودی"
-        : "اکرانشده";
+        ? "به‌زودی"
+        : "اکران‌شده";
   const movieTone = stage === "quality"
     ? "bg-amber-400/90 text-amber-950"
     : stage === "upcoming" || upcomingByDate
@@ -351,7 +431,7 @@ function SearchResultCard({ item, byId }: { item: SearchResult; byId: Map<number
           <div className="pointer-events-none absolute inset-x-0 bottom-0 h-20 bg-gradient-to-t from-ink-950 via-ink-950/50 to-transparent" />
           <span className={`absolute right-2 top-2 ${badgeClass}`}>{isTV ? "سریال" : "فیلم"}</span>
           {movieLabel && (
-            <span className={`absolute right-2 top-8 ${movieTone}`}>{movieLabel}</span>
+            <span className={`absolute right-2 top-8 rounded-full px-2 py-0.5 text-micro font-bold ${movieTone}`}>{movieLabel}</span>
           )}
           {typeof item.rating === "number" && item.rating > 0 && (
             <span className="absolute left-2 top-2 inline-flex items-center gap-1 rounded-lg bg-black/65 px-1.5 py-0.5 text-micro font-bold text-brand backdrop-blur">

@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: Series Radar API
-  version: 1.22.0
+  version: 1.23.0
   description: |
     TMDB-backed API for Series Radar (series and movies). All endpoints return JSON.
     Base URL: https://radar.hajsharifi.online:8443
@@ -98,6 +98,47 @@ paths:
       responses:
         "200":
           description: Search results
+  /api/discover:
+    get:
+      summary: Advanced search/discover with filters (genre, year range, TMDB rating, sort, bounded dub/sub-only pool)
+      parameters:
+        - name: q
+          in: query
+          schema: { type: string }
+        - name: type
+          in: query
+          schema: { type: string, enum: [movie, tv, all] }
+        - name: genres
+          in: query
+          description: Comma-separated TMDB genre ids (max 5, AND semantics, translated per kind).
+          schema: { type: string }
+        - name: year_from
+          in: query
+          schema: { type: integer }
+        - name: year_to
+          in: query
+          schema: { type: integer }
+        - name: rating
+          in: query
+          description: Minimum TMDB vote average (not IMDb).
+          schema: { type: number }
+        - name: sort
+          in: query
+          schema: { type: string, enum: [popularity, date, rating, name] }
+        - name: dub
+          in: query
+          description: "1 = only titles with a Persian dub (bounded candidate pool, see poolChecked/partial)."
+          schema: { type: string, enum: ["1"] }
+        - name: sub
+          in: query
+          description: "1 = only titles with a soft-subbed Persian version (bounded candidate pool)."
+          schema: { type: string, enum: ["1"] }
+        - name: page
+          in: query
+          schema: { type: integer }
+      responses:
+        "200":
+          description: Filtered items with page/totalPages/totalResults/partial/availabilityFilterApplied/poolChecked
   /api/tv/discover:
     get:
       summary: Discover TV shows
