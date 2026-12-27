@@ -87,6 +87,8 @@ export interface DownloadSource {
   kind: "movie" | "series";
   title: string;
   url: string;
+  /** Same post on the daneshpaz.top mirror (opens in the phone browser). */
+  mirrorUrl?: string;
 }
 
 export type DownloadStatus = "found" | "none" | "pending" | "error";
@@ -101,6 +103,7 @@ export interface DownloadPayload {
   groups?: DownloadGroup[];
   seasons?: DownloadSeason[];
   qualityReleased?: boolean;
+  linksUnavailable?: boolean;
 }
 
 export interface DownloadsResponse {

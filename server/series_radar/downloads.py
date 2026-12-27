@@ -10,11 +10,13 @@ cacheable, normalised payload. A source or network failure is reported as
 "no link available".
 """
 
+import base64
 import concurrent.futures
 import datetime as dt
 import hashlib
 import html as htmlmod
 import json
+import os
 import re
 import sys
 import threading
@@ -30,10 +32,16 @@ from .config import UA
 from .http import fetch_json, tmdb_get
 
 SOURCE = "https://www.myf2ms.top"
+# daneshpaz.top is the same Film2Media site on a mirror domain (same
+# server/IP). Its Anubis anti-bot wall answers this server 403 even for
+# WP-JSON, so it cannot be scraped server-side; the mirror URL is handed
+# to the client so the post opens in the phone browser, where the user
+# can pass the check / log in and reach the download box.
+MIRROR = "https://www.daneshpaz.top"
 SOURCE_UA = UA + " SeriesRadar/1.0"
 TIMEOUT = 18
 MAX_KEYS = 40
-CACHE_PREFIX = "dl:v2:"
+CACHE_PREFIX = "dl:v3:"
 CACHE_FOUND = 1800
 CACHE_NONE = 900
 CACHEABLE_STATUSES = frozenset(("found", "none"))
@@ -177,6 +185,19 @@ def _clean_text(fragment):
     text = re.sub(r"<[^>]+>", " ", fragment or "")
     text = htmlmod.unescape(text)
     return re.sub(r"\s+", " ", text).strip()
+
+
+def _clean_search_query(query):
+    """WP search returns nothing for titles containing ':' etc."""
+    cleaned = re.sub(r"[^\w\s\u0600-\u06FF-]", " ", query or "", flags=re.UNICODE)
+    return re.sub(r"\s+", " ", cleaned).strip()
+
+
+def _mirror_url(url):
+    parts = urllib.parse.urlsplit(url or "")
+    if not parts.path:
+        return MIRROR
+    return MIRROR + parts.path
 
 
 def _slug(text):
@@ -674,7 +695,7 @@ def fetch_page(url, refresh=False, deadline=None):
 
 
 def _search(kind, query, refresh=False, deadline=None):
-    query = (query or "").strip()
+    query = _clean_search_query(query)
     if len(query) < 3:
         return []
     endpoint = "series" if kind == "series" else "posts"
@@ -784,7 +805,9 @@ def _matches_movie(candidate, names, year):
     parts = [part for part in urllib.parse.urlsplit(candidate["url"]).path.split("/") if part]
     slug = parts[-1] if parts else ""
     slug_year = re.search(r"(19|20)\d{2}", slug)
-    if year and slug_year and slug_year.group(0) != year:
+    # Site slugs sometimes carry the premiere year (Dune: Part Two is
+    # dune-part-two-2023 for a 2024 release); allow one year of drift.
+    if year and slug_year and abs(int(slug_year.group(0)) - int(year)) > 1:
         return False
     text = htmlmod.unescape(candidate.get("title") or "") + " " + slug
     haystack = _tokens(text)
@@ -843,6 +866,166 @@ def _collect_candidates(kind, names, searcher, refresh, deadline):
     return candidates
 
 
+# --- Authenticated Film2Media player-files (inert without env credentials) ---
+# Probe 2026-12-27: HTML/wp-login on both mirrors answer this server with an
+# Anubis 403, so a server-side password login is not possible. The myf2ms
+# WP-JSON API is exempt from Anubis; /wp-json/f2m/v1/get_player_files needs
+# a logged-in user (401 anonymous) and the REST index advertises no
+# application-password auth (authentication: []). The remaining credential
+# paths are therefore, in order: a WordPress session cookie (+ REST nonce)
+# copied by Arash from his browser, or an application password if his
+# profile offers one despite not being advertised. Credentials live only in
+# /opt/series-radar-api/env (FILM2MEDIA_COOKIE / FILM2MEDIA_NONCE /
+# FILM2MEDIA_USERNAME + FILM2MEDIA_APP_PASSWORD), are read at call time,
+# never logged, and absence keeps the current mirrorUrl behaviour.
+
+def _f2m_auth_headers():
+    headers = {}
+    cookie = os.environ.get("FILM2MEDIA_COOKIE", "").strip()
+    if cookie:
+        headers["Cookie"] = cookie
+    nonce = os.environ.get("FILM2MEDIA_NONCE", "").strip()
+    if nonce:
+        headers["X-WP-Nonce"] = nonce
+    user = os.environ.get("FILM2MEDIA_USERNAME", "").strip()
+    app_pw = os.environ.get("FILM2MEDIA_APP_PASSWORD", "").strip()
+    if user and app_pw:
+        token = base64.b64encode(("%s:%s" % (user, app_pw)).encode()).decode()
+        headers["Authorization"] = "Basic " + token
+    return headers
+
+
+def _detect_kind(text):
+    t = (text or "").lower()
+    if "hardsub" in t or "زیرنویس چسبیده" in t or "هاردساب" in t:
+        return "hardsub"
+    if "softsub" in t or "سافت" in t:
+        return "softsub"
+    if "dub" in t or "دوبله" in t:
+        return "dubbled"
+    return ""
+
+
+def _detect_quality(text):
+    m = re.search(r"(2160|1080|720|480|360)\s*p?|4k", (text or "").lower())
+    if not m:
+        return ""
+    return "2160p" if m.group(0).startswith("4") else m.group(1) + "p"
+
+
+def _walk_player_data(node, context=""):
+    """Yield (url, context) and HTML strings from an unknown JSON shape."""
+    if isinstance(node, str):
+        if "download-list" in node or "download-season" in node:
+            yield ("html", node, context)
+        elif node.startswith(("http://", "https://")):
+            yield ("url", node, context)
+    elif isinstance(node, dict):
+        scalars = " ".join(str(v) for v in node.values()
+                           if isinstance(v, (str, int, float)))
+        for key, value in node.items():
+            yield from _walk_player_data(value, (context + " " + str(key) + " " + scalars).strip())
+    elif isinstance(node, list):
+        for value in node:
+            yield from _walk_player_data(value, context)
+
+
+def _player_data_to_groups(data, kind):
+    """Best-effort conversion of get_player_files output to radar groups.
+
+    The endpoint schema exposes no args and its response shape is unknown
+    until credentials exist, so accept: HTML download boxes (existing
+    parsers), or any JSON nesting of direct URLs with quality/kind hints
+    in neighbouring fields or the URL itself.
+    """
+    urls = []
+    for typ, value, context in _walk_player_data(data):
+        if typ == "html":
+            parsed = parse_series_page(value) if kind == "series" else parse_movie_page(value)
+            if parsed:
+                return parsed
+        elif _is_media_url(value) or "download" in value.lower():
+            urls.append((value, context))
+    if not urls:
+        return []
+    seen = set()
+    buckets = {}
+    for url, context in urls:
+        if url in seen:
+            continue
+        seen.add(url)
+        haystack = context + " " + urllib.parse.unquote(url)
+        vkind = _detect_kind(haystack)
+        quality = _detect_quality(haystack) or "نامشخص"
+        link = {"id": fingerprint(url), "label": "دانلود مستقیم", "url": url}
+        if kind == "series":
+            m = SEASON_EPISODE.search(haystack)
+            season_no = int(m.group(1)) if m else 1
+            episode_no = int(m.group(2)) if m else 0
+            key = (season_no, vkind)
+            bucket = buckets.setdefault(key, {})
+            ep = bucket.setdefault((episode_no, quality), {
+                "id": group_id(vkind, season_no, episode_no, quality, "series"),
+                "episode": episode_no, "quality": quality, "links": []})
+            ep["links"].append(link)
+        else:
+            bucket = buckets.setdefault(vkind, {})
+            item = bucket.setdefault(quality, {
+                "id": group_id(vkind, quality, "movie"), "quality": quality,
+                "encoder": "", "note": "", "size": "", "links": []})
+            item["links"].append(link)
+    labels = {"dubbled": "دوبله فارسی", "hardsub": "زیرنویس چسبیده",
+              "softsub": "زیرنویس نرم", "": "دانلود مستقیم"}
+    if kind == "series":
+        seasons = {}
+        for (season_no, vkind), eps in sorted(buckets.items()):
+            group = {"id": group_id(vkind, season_no, "series"),
+                     "label": labels[vkind], "kind": vkind,
+                     "episodes": sorted(eps.values(), key=lambda e: e["episode"])}
+            seasons.setdefault(season_no, {"season": season_no, "groups": []})
+            seasons[season_no]["groups"].append(group)
+        return [seasons[n] for n in sorted(seasons)]
+    return [{"id": group_id(vkind, labels[vkind], "movie"),
+             "label": labels[vkind], "kind": vkind,
+             "items": list(items.values())}
+            for vkind, items in buckets.items()]
+
+
+def fetch_player_files(candidate, kind, refresh=False, deadline=None):
+    """Authenticated get_player_files; [] when unconfigured or rejected.
+
+    Never raises for auth problems: expired cookie / bad app password must
+    degrade to the mirrorUrl UX, not an error payload.
+    """
+    headers = _f2m_auth_headers()
+    post_id = candidate.get("id")
+    if not headers or not post_id:
+        return []
+    cache_key = "f2m:player:" + str(post_id)
+    if not refresh:
+        cached = cache_get(cache_key, CACHE_FOUND)
+        if cached is not None:
+            return cached
+    for param in ("post_id", "id", "post"):
+        url = SOURCE + "/wp-json/f2m/v1/get_player_files?" + urllib.parse.urlencode({param: post_id})
+        try:
+            status, _, body = _get(url, headers, deadline=deadline)
+        except SourceError:
+            return []
+        if status != 200:
+            return []
+        try:
+            data = json.loads(body.decode("utf-8", "ignore"))
+        except ValueError:
+            data = body.decode("utf-8", "ignore")
+        groups = _player_data_to_groups(data, kind)
+        if groups:
+            cache_put(cache_key, groups)
+            return groups
+        # 200 but no links for this param name: try the next spelling.
+    return []
+
+
 def _payload_from_candidates(candidates, spec, names, meta, key, refresh, deadline):
     for candidate in candidates[:8]:
         if spec["kind"] == "movie":
@@ -854,10 +1037,14 @@ def _payload_from_candidates(candidates, spec, names, meta, key, refresh, deadli
         page = fetch_candidate_content(candidate, spec["kind"], refresh, deadline=deadline)
         if spec["kind"] == "movie":
             groups = filter_movie_groups(parse_movie_page(page)) if page else []
+            if not groups:
+                groups = filter_movie_groups(
+                    fetch_player_files(candidate, "movie", refresh, deadline=deadline))
             payload = {
                 "key": key, "status": "found", "checkedAt": _now(),
                 "source": {"kind": "movie", "title": meta["title"] or meta["original"],
-                           "url": candidate["url"]},
+                           "url": candidate["url"],
+                           "mirrorUrl": _mirror_url(candidate["url"])},
                 "groups": groups,
                 "qualityReleased": has_good_quality_movie(groups),
             }
@@ -865,10 +1052,14 @@ def _payload_from_candidates(candidates, spec, names, meta, key, refresh, deadli
                 payload["linksUnavailable"] = True
             return normalize_download_payload(payload)
         seasons = filter_series_seasons(parse_series_page(page)) if page else []
+        if not seasons:
+            seasons = filter_series_seasons(
+                fetch_player_files(candidate, "series", refresh, deadline=deadline))
         payload = {
             "key": key, "status": "found", "checkedAt": _now(),
             "source": {"kind": "series", "title": meta["title"] or meta["original"],
-                       "url": candidate["url"]},
+                       "url": candidate["url"],
+                       "mirrorUrl": _mirror_url(candidate["url"])},
             "seasons": seasons,
             "qualityReleased": has_good_quality_series(seasons),
         }

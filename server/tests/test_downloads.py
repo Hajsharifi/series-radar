@@ -239,9 +239,17 @@ def test_empty_wp_content_marks_links_unavailable(monkeypatch):
     assert payload["status"] == "found"
     assert payload["groups"] == []
     assert payload["linksUnavailable"] is True
+    assert payload["source"]["mirrorUrl"] == (
+        "https://www.daneshpaz.top/62388/the-odyssey-2026/")
 
 
-def test_matcher_cache_uses_v2_prefix(monkeypatch):
+def test_clean_search_query_strips_colon():
+    assert dl._clean_search_query("Dune: Part Two") == "Dune Part Two"
+    assert dl._mirror_url("https://www.myf2ms.top/1/x/") == (
+        "https://www.daneshpaz.top/1/x/")
+
+
+def test_matcher_cache_uses_v3_prefix(monkeypatch):
     stored = []
     monkeypatch.setattr(dl, "cache_get", lambda *args, **kwargs: None)
     monkeypatch.setattr(dl, "cache_put", lambda key, value: stored.append(key))
@@ -251,7 +259,7 @@ def test_matcher_cache_uses_v2_prefix(monkeypatch):
 
     dl.match_downloads(["movie:603692"])
 
-    assert stored == ["dl:v2:movie:603692"]
+    assert stored == ["dl:v3:movie:603692"]
 
 
 def test_found_result_is_cached(monkeypatch):
@@ -390,7 +398,7 @@ def test_cached_keys_survive_a_saturated_worker_pool(monkeypatch):
     by_key = {item["key"]: item for item in items}
     assert len(started) <= 4
     assert all(by_key["movie:%d" % n]["status"] == "found" for n in range(5, 9))
-    assert "dl:v2:movie:5" in cache_reads
+    assert "dl:v3:movie:5" in cache_reads
 
 
 def test_match_downloads_returns_at_deadline_and_marks_unfinished_pending(monkeypatch):
@@ -499,3 +507,58 @@ def test_tmdb_get_forwards_optional_timeout_to_fetch_json(monkeypatch):
 
     assert result == {"ok": True}
     assert captured["timeout"] == 0.25
+
+
+def test_player_files_inert_without_env(monkeypatch):
+    for var in ("FILM2MEDIA_COOKIE", "FILM2MEDIA_NONCE",
+                "FILM2MEDIA_USERNAME", "FILM2MEDIA_APP_PASSWORD"):
+        monkeypatch.delenv(var, raising=False)
+    called = []
+    monkeypatch.setattr(dl, "_get", lambda *a, **k: called.append(a))
+    assert dl.fetch_player_files({"id": 14206}, "movie") == []
+    assert called == []
+
+
+def test_player_files_cookie_auth_and_url_json(monkeypatch):
+    import json as jsonmod
+    monkeypatch.setenv("FILM2MEDIA_COOKIE", "wordpress_logged_in_x=fixture")
+    monkeypatch.setenv("FILM2MEDIA_NONCE", "fixture-nonce")
+    seen = {}
+    def fake_get(url, headers=None, deadline=None):
+        seen["url"] = url
+        seen["headers"] = headers
+        body = jsonmod.dumps({"files": [
+            {"quality": "1080p", "kind": "dubbled",
+             "url": "https://cdn.example.test/Dune.2024.1080p.Dubbed.mkv"},
+            {"quality": "720p", "kind": "hardsub",
+             "url": "https://cdn.example.test/Dune.2024.720p.HardSub.mkv"},
+        ]}).encode()
+        return 200, {}, body
+    monkeypatch.setattr(dl, "_get", fake_get)
+    monkeypatch.setattr(dl, "cache_get", lambda *a, **k: None)
+    monkeypatch.setattr(dl, "cache_put", lambda *a, **k: None)
+    groups = dl.fetch_player_files({"id": 14206}, "movie")
+    assert "get_player_files?post_id=14206" in seen["url"]
+    assert seen["headers"]["Cookie"].startswith("wordpress_logged_in_x=")
+    assert seen["headers"]["X-WP-Nonce"] == "fixture-nonce"
+    kinds = {g["kind"]: g["items"][0]["quality"] for g in groups}
+    assert kinds == {"dubbled": "1080p", "hardsub": "720p"}
+
+
+def test_player_files_auth_rejected_degrades(monkeypatch):
+    monkeypatch.setenv("FILM2MEDIA_COOKIE", "wordpress_logged_in_x=stale")
+    def fake_get(url, headers=None, deadline=None):
+        raise dl.SourceError("source HTTP 401")
+    monkeypatch.setattr(dl, "_get", fake_get)
+    monkeypatch.setattr(dl, "cache_get", lambda *a, **k: None)
+    assert dl.fetch_player_files({"id": 14206}, "movie") == []
+
+
+def test_player_data_html_boxes(monkeypatch):
+    html = ('<div class="download-list dubbled"><p class="title">دوبله</p>'
+            '<ul><li><span>کیفیت:</span>1080p'
+            '<a href="https://cdn.example.test/x.1080p.mkv">دانلود مستقیم</a>'
+            '</li></ul></div>')
+    groups = dl._player_data_to_groups({"html": html}, "movie")
+    assert groups and groups[0]["kind"] == "dubbled"
+    assert groups[0]["items"][0]["links"][0]["url"].endswith(".mkv")

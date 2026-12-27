@@ -361,6 +361,23 @@ export function DownloadPanel({
       )}
       {payload?.status === "found" && (
         <>
+          {count === 0 && (
+            <div className="rounded-xl border border-edge/10 bg-black/20 px-3 py-2.5">
+              <p className="text-caption text-copy">
+                این عنوان در منبع دانلود هست، ولی لینک مستقیمش فقط بعد از ورود در سایت منبع دیده می‌شود.
+              </p>
+              {(payload.source?.mirrorUrl || payload.source?.url) && (
+                <button
+                  type="button"
+                  onClick={() => openExternalUrl(payload.source!.mirrorUrl || payload.source!.url)}
+                  className="mt-2 inline-flex items-center gap-1.5 rounded-lg bg-emerald-400/12 px-3 py-1.5 text-caption font-semibold text-emerald-200 hover:text-white"
+                >
+                  باز کردن در daneshpaz
+                  <ExternalLink className="h-3.5 w-3.5" strokeWidth={1.8} />
+                </button>
+              )}
+            </div>
+          )}
           <DownloadLinksBody payload={payload} />
           <div className="flex flex-wrap items-center justify-between gap-2 border-t border-edge/10 pt-2.5">
             <span className="text-micro text-muted">
@@ -369,7 +386,7 @@ export function DownloadPanel({
             {payload.source?.url && (
               <button
                 type="button"
-                onClick={() => openExternalUrl(payload.source!.url)}
+                onClick={() => openExternalUrl(payload.source!.mirrorUrl || payload.source!.url)}
                 className="flex items-center gap-1 text-micro text-ink-300 hover:text-white"
               >
                 مشاهده در منبع
