@@ -62,7 +62,7 @@ _HOST_RE = re.compile(
 SOURCE_UA = UA + " SeriesRadar/1.0"
 TIMEOUT = 18
 MAX_KEYS = 40
-CACHE_PREFIX = "dl:v3:"
+CACHE_PREFIX = "dl:v4:"
 CACHE_FOUND = 1800
 CACHE_NONE = 900
 CACHEABLE_STATUSES = frozenset(("found", "none"))
@@ -1168,12 +1168,14 @@ def _payload_from_candidates(candidates, spec, names, meta, key, refresh, deadli
             if not groups:
                 groups = filter_movie_groups(
                     fetch_player_files(candidate, "movie", refresh, deadline=deadline))
+            donyaye = donyaye_search_url(meta["original"] or meta["title"])
             payload = {
                 "key": key, "status": "found", "checkedAt": _now(),
+                "donyayeUrl": donyaye,
                 "source": {"kind": "movie", "title": meta["title"] or meta["original"],
                            "url": candidate["url"],
                            "mirrorUrl": _mirror_url(candidate["url"]),
-                       "donyayeUrl": donyaye_search_url(meta["original"] or meta["title"])},
+                           "donyayeUrl": donyaye},
                 "groups": groups,
                 "qualityReleased": has_good_quality_movie(groups),
             }
@@ -1184,12 +1186,14 @@ def _payload_from_candidates(candidates, spec, names, meta, key, refresh, deadli
         if not seasons:
             seasons = filter_series_seasons(
                 fetch_player_files(candidate, "series", refresh, deadline=deadline))
+        donyaye = donyaye_search_url(meta["original"] or meta["title"])
         payload = {
             "key": key, "status": "found", "checkedAt": _now(),
+            "donyayeUrl": donyaye,
             "source": {"kind": "series", "title": meta["title"] or meta["original"],
                        "url": candidate["url"],
                        "mirrorUrl": _mirror_url(candidate["url"]),
-                       "donyayeUrl": donyaye_search_url(meta["original"] or meta["title"])},
+                       "donyayeUrl": donyaye},
             "seasons": seasons,
             "qualityReleased": has_good_quality_series(seasons),
         }
@@ -1199,10 +1203,20 @@ def _payload_from_candidates(candidates, spec, names, meta, key, refresh, deadli
     return None
 
 
+def _error_payload(key, meta, message):
+    payload = {"key": key, "status": "error", "checkedAt": _now(),
+               "error": message}
+    title = (meta or {}).get("original") or (meta or {}).get("title")
+    if title:
+        payload["donyayeUrl"] = donyaye_search_url(title)
+    return payload
+
+
 def resolve_key(key, refresh=False, deadline=None):
     spec = parse_key(key)
     if not spec:
         return _not_found(key, reason="invalid-key")
+    meta = None
     try:
         if deadline is None:
             meta = metadata(spec, refresh)
@@ -1228,12 +1242,11 @@ def resolve_key(key, refresh=False, deadline=None):
                 return payload
         return _not_found(key, meta)
     except SourceError as error:
-        return {"key": key, "status": "error", "checkedAt": _now(), "error": str(error)}
+        return _error_payload(key, meta, str(error))
     except urllib.error.HTTPError as error:
-        return {"key": key, "status": "error", "checkedAt": _now(),
-                "error": "upstream HTTP %s" % error.code}
+        return _error_payload(key, meta, "upstream HTTP %s" % error.code)
     except Exception as error:
-        return {"key": key, "status": "error", "checkedAt": _now(), "error": str(error)}
+        return _error_payload(key, meta, str(error))
 
 
 DOWNLOAD_DEADLINE_SEC = 15.0
@@ -1276,6 +1289,13 @@ def match_downloads(keys, refresh=False):
             return None
         out = {k: v for k, v in cached.items() if k != "cachedAt"}
         out.setdefault("key", key)
+        source = out.get("source") if isinstance(out.get("source"), dict) else {}
+        if source.get("url") and not source.get("mirrorUrl"):
+            source["mirrorUrl"] = _mirror_url(source["url"])
+        if not out.get("donyayeUrl") and not source.get("donyayeUrl"):
+            title = source.get("title") or (out.get("query") or [None])[0]
+            if title:
+                out["donyayeUrl"] = donyaye_search_url(title)
         try:
             normalize_download_payload(out)
         except Exception:

@@ -267,6 +267,45 @@ export function DownloadLinksBody({ payload }: { payload: DownloadPayload }) {
   );
 }
 
+/**
+ * External source shortcuts: the same post on daneshpaz (when matched)
+ * and a Donyaye Serial search (only needs the title, so it is offered
+ * in every terminal state, including errors and empty results).
+ */
+function SourceButtons({
+  mirrorUrl,
+  donyayeUrl,
+}: {
+  mirrorUrl?: string;
+  donyayeUrl?: string;
+}) {
+  if (!mirrorUrl && !donyayeUrl) return null;
+  return (
+    <div className="flex flex-wrap gap-2">
+      {mirrorUrl && (
+        <button
+          type="button"
+          onClick={() => openExternalUrl(mirrorUrl)}
+          className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-400/12 px-3 py-1.5 text-caption font-semibold text-emerald-200 hover:text-white"
+        >
+          باز کردن در daneshpaz
+          <ExternalLink className="h-3.5 w-3.5" strokeWidth={1.8} />
+        </button>
+      )}
+      {donyayeUrl && (
+        <button
+          type="button"
+          onClick={() => openExternalUrl(donyayeUrl)}
+          className="inline-flex items-center gap-1.5 rounded-lg bg-sky-400/12 px-3 py-1.5 text-caption font-semibold text-sky-200 hover:text-white"
+        >
+          جستجو در دنیای سریال
+          <ExternalLink className="h-3.5 w-3.5" strokeWidth={1.8} />
+        </button>
+      )}
+    </div>
+  );
+}
+
 /** Download links for one starred item, shown inside its detail page. */
 export function DownloadPanel({
   keyName,
@@ -282,6 +321,8 @@ export function DownloadPanel({
   if (!enabled || !keyName) return null;
   const payload = items[keyName];
   const count = payloadLinkCount(payload);
+  const mirrorUrl = payload?.source?.mirrorUrl || payload?.source?.url;
+  const donyayeUrl = payload?.donyayeUrl || payload?.source?.donyayeUrl;
 
   return (
     <section className="space-y-3 rounded-card border border-emerald-400/15 bg-panel/70 p-4">
@@ -315,6 +356,11 @@ export function DownloadPanel({
           <button type="button" onClick={refresh} className="mt-1.5 underline underline-offset-2">
             تلاش دوباره
           </button>
+          {donyayeUrl && (
+            <div className="mt-2">
+              <SourceButtons donyayeUrl={donyayeUrl} />
+            </div>
+          )}
         </div>
       )}
       {payload?.status === "error" && (
@@ -323,6 +369,11 @@ export function DownloadPanel({
           <button type="button" onClick={refresh} className="mt-1.5 underline underline-offset-2">
             تلاش دوباره
           </button>
+          {donyayeUrl && (
+            <div className="mt-2">
+              <SourceButtons donyayeUrl={donyayeUrl} />
+            </div>
+          )}
         </div>
       )}
       {payload?.status === "pending" && (
@@ -357,15 +408,10 @@ export function DownloadPanel({
           <p className="mt-1 text-micro text-muted">
             آخرین بررسی {relativeSyncLabel(payload.checkedAt)} — هر ساعت دوباره چک میشود.
           </p>
-          {payload.donyayeUrl && (
-            <button
-              type="button"
-              onClick={() => openExternalUrl(payload.donyayeUrl!)}
-              className="mt-2 inline-flex items-center gap-1.5 rounded-lg bg-sky-400/12 px-3 py-1.5 text-caption font-semibold text-sky-200 hover:text-white"
-            >
-              جستجو در دنیای سریال
-              <ExternalLink className="h-3.5 w-3.5" strokeWidth={1.8} />
-            </button>
+          {(mirrorUrl || donyayeUrl) && (
+            <div className="mt-2">
+              <SourceButtons mirrorUrl={mirrorUrl} donyayeUrl={donyayeUrl} />
+            </div>
           )}
         </div>
       )}
@@ -376,29 +422,10 @@ export function DownloadPanel({
               <p className="text-caption text-copy">
                 این عنوان در منبع دانلود هست، ولی لینک مستقیمش فقط بعد از ورود در سایت منبع دیده می‌شود.
               </p>
-              {(payload.source?.mirrorUrl || payload.source?.url) && (
-                <button
-                  type="button"
-                  onClick={() => openExternalUrl(payload.source!.mirrorUrl || payload.source!.url)}
-                  className="mt-2 inline-flex items-center gap-1.5 rounded-lg bg-emerald-400/12 px-3 py-1.5 text-caption font-semibold text-emerald-200 hover:text-white"
-                >
-                  باز کردن در daneshpaz
-                  <ExternalLink className="h-3.5 w-3.5" strokeWidth={1.8} />
-                </button>
-              )}
-              {payload.source?.donyayeUrl && (
-                <button
-                  type="button"
-                  onClick={() => openExternalUrl(payload.source!.donyayeUrl!)}
-                  className="mt-2 ms-2 inline-flex items-center gap-1.5 rounded-lg bg-sky-400/12 px-3 py-1.5 text-caption font-semibold text-sky-200 hover:text-white"
-                >
-                  جستجو در دنیای سریال
-                  <ExternalLink className="h-3.5 w-3.5" strokeWidth={1.8} />
-                </button>
-              )}
             </div>
           )}
           <DownloadLinksBody payload={payload} />
+          <SourceButtons mirrorUrl={mirrorUrl} donyayeUrl={donyayeUrl} />
           <div className="flex flex-wrap items-center justify-between gap-2 border-t border-edge/10 pt-2.5">
             <span className="text-micro text-muted">
               آخرین بررسی {relativeSyncLabel(payload.checkedAt)}

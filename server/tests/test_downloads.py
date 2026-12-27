@@ -249,7 +249,7 @@ def test_clean_search_query_strips_colon():
         "https://www.daneshpaz.top/1/x/")
 
 
-def test_matcher_cache_uses_v3_prefix(monkeypatch):
+def test_matcher_cache_uses_v4_prefix(monkeypatch):
     stored = []
     monkeypatch.setattr(dl, "cache_get", lambda *args, **kwargs: None)
     monkeypatch.setattr(dl, "cache_put", lambda key, value: stored.append(key))
@@ -259,7 +259,7 @@ def test_matcher_cache_uses_v3_prefix(monkeypatch):
 
     dl.match_downloads(["movie:603692"])
 
-    assert stored == ["dl:v3:movie:603692"]
+    assert stored == ["dl:v4:movie:603692"]
 
 
 def test_found_result_is_cached(monkeypatch):
@@ -398,7 +398,7 @@ def test_cached_keys_survive_a_saturated_worker_pool(monkeypatch):
     by_key = {item["key"]: item for item in items}
     assert len(started) <= 4
     assert all(by_key["movie:%d" % n]["status"] == "found" for n in range(5, 9))
-    assert "dl:v3:movie:5" in cache_reads
+    assert "dl:v4:movie:5" in cache_reads
 
 
 def test_match_downloads_returns_at_deadline_and_marks_unfinished_pending(monkeypatch):
@@ -622,3 +622,70 @@ def test_donyaye_search_url(monkeypatch):
     assert dl.donyaye_search_url("Dune: Part Two") == (
         "https://donyayeserial-new1.top/?s=Dune+Part+Two")
     assert dl.donyaye_search_url("") == "https://donyayeserial-new1.top"
+
+
+def test_error_payload_keeps_donyaye_search_link(monkeypatch):
+    """The Donyaye button only needs the title; a source outage after
+    metadata resolution must not remove it (2026-12-28 button bug)."""
+    monkeypatch.setattr(dl, "donyaye_base",
+                        lambda: "https://donyayeserial-new1.top")
+    monkeypatch.setattr(
+        dl, "metadata",
+        lambda spec, refresh=False, deadline=None: {
+            "title": "Harry Potter", "original": "Harry Potter",
+            "year": "2026"})
+
+    def boom(*args, **kwargs):
+        raise dl.SourceError("source down")
+
+    monkeypatch.setattr(dl, "_search", boom)
+    payload = dl.resolve_key("series:tmdb:224377")
+    assert payload["status"] == "error"
+    assert payload["donyayeUrl"] == (
+        "https://donyayeserial-new1.top/?s=Harry+Potter")
+
+
+def test_cached_payload_backfills_mirror_and_donyaye(monkeypatch):
+    """Payloads cached before the mirror/donyaye fields existed get them
+    backfilled on read instead of rendering a button-less panel."""
+    monkeypatch.setattr(dl, "donyaye_base",
+                        lambda: "https://donyayeserial-new1.top")
+    key = "series:tmdb:224377"
+    dl.cache_put(dl.CACHE_PREFIX + key, {
+        "key": key, "status": "found", "checkedAt": dl._now(),
+        "cachedAt": time.time(),
+        "source": {"kind": "series", "title": "Harry Potter",
+                   "url": "https://www.myf2ms.top/series/harry-potter/"},
+        "seasons": [], "linksUnavailable": True,
+    })
+    payload = dl.match_downloads([key])[0]
+    assert payload["source"]["mirrorUrl"] == (
+        "https://www.daneshpaz.top/series/harry-potter/")
+    assert payload["donyayeUrl"] == (
+        "https://donyayeserial-new1.top/?s=Harry+Potter")
+
+
+def test_found_payload_has_top_level_donyaye_url(monkeypatch):
+    monkeypatch.setattr(dl, "donyaye_base",
+                        lambda: "https://donyayeserial-new1.top")
+    monkeypatch.setattr(
+        dl, "metadata",
+        lambda spec, refresh=False, deadline=None: {
+            "title": "Harry Potter", "original": "Harry Potter",
+            "year": "2026"})
+    monkeypatch.setattr(
+        dl, "_search",
+        lambda kind, name, refresh=False, deadline=None: [{
+            "url": "https://www.myf2ms.top/series/harry-potter/",
+            "title": "Harry Potter", "id": 1}])
+    monkeypatch.setattr(
+        dl, "fetch_candidate_content",
+        lambda candidate, kind, refresh=False, deadline=None: "")
+    payload = dl.resolve_key("series:tmdb:224377")
+    assert payload["status"] == "found"
+    assert payload["seasons"] == []
+    assert payload["linksUnavailable"] is True
+    assert payload["donyayeUrl"] == payload["source"]["donyayeUrl"] == (
+        "https://donyayeserial-new1.top/?s=Harry+Potter")
+    assert payload["source"]["mirrorUrl"] == (
+        "https://www.daneshpaz.top/series/harry-potter/")
