@@ -136,6 +136,13 @@ jobs:
               echo "::error::Missing JS chunk $CHUNK in APK!"; exit 1
             fi
           done
+          # 4. Download-panel source buttons must be in the bundled web UI
+          # (the app loads bundled assets, not the live web; a stale bundle
+          # would silently hide them, as happened after v1.25.0).
+          BTN=$(unzip -p "$APK" "assets/web/assets/index-*.js" | grep -ac "جستجو در دنیای سریال" || true)
+          if [ "$BTN" = "0" ]; then
+            echo "::error::Bundled web UI missing Donyaye Serial button - stale web assets!"; exit 1
+          fi
           echo "✅ APK verification passed"
 
       - name: Get version from tag
