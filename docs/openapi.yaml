@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: Series Radar API
-  version: 1.21.0
+  version: 1.22.0
   description: |
     TMDB-backed API for Series Radar (series and movies). All endpoints return JSON.
     Base URL: https://radar.hajsharifi.online:8443
@@ -154,6 +154,51 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/DownloadMatchResponse"
+  /api/calendar:
+    get:
+      summary: Release-calendar batch for followed series
+      description: >-
+        Episodes of the given TMDB series inside a bounded date window
+        (max 50 ids, max 62 days), plus each show's last aired and next
+        episode and per-season aired counts. `extra=id:season` additionally
+        returns a full season list (continue-watching). Episode dates use
+        the TVMaze correction; only the air day is published, never a clock.
+      parameters:
+        - name: ids
+          in: query
+          required: true
+          schema: { type: string }
+          description: Comma-separated TMDB series ids (max 50).
+        - name: from
+          in: query
+          required: true
+          schema: { type: string, format: date }
+        - name: to
+          in: query
+          required: true
+          schema: { type: string, format: date }
+        - name: extra
+          in: query
+          required: false
+          schema: { type: string }
+          description: Comma-separated `id:season` pairs (max 50).
+      responses:
+        "200":
+          description: Calendar payload with one entry per requested show.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [from, to, today, shows]
+                properties:
+                  from: { type: string, format: date }
+                  to: { type: string, format: date }
+                  today: { type: string, format: date }
+                  shows:
+                    type: array
+                    items: { type: object }
+        "400":
+          description: Malformed or out-of-bounds parameters.
   /api/metrics:
     get:
       summary: Runtime metrics (requests, errors, latency, cache)

@@ -51,6 +51,7 @@ import { EmptyState, SkeletonCards } from "../components/StateViews";
 import { LayoutGrid, List, Radar, RefreshCw, RotateCcw, Rows3, Search, Share2, SlidersHorizontal, X } from "lucide-react";
 import { Button, Chip, Input, SectionHeader } from "../components/ui";
 import { Poster } from "../components/Poster";
+import { ContinueWatching } from "../components/ContinueWatching";
 
 const FILTERS: Array<{ key: ShowFilters["category"]; label: string }> = [
   { key: "all", label: "همه" },
@@ -587,6 +588,8 @@ export function RadarPage() {
           </div>
         )}
       </section>
+
+      {!hasNarrowingFilters && <ContinueWatching />}
 
       {showcase.length > 0 && !hasNarrowingFilters && (
         <section>

@@ -20,6 +20,7 @@ from .airdates import (
     verify_show,
 )
 from .boxoffice import box_office
+from .calendar import calendar_batch, parse_calendar_params
 from .cache import cache_get, cache_health, cache_put, cache_stats, ensure_cache_dir, prune_cache
 from .catalog import (
     enrich_search_dates,
@@ -169,6 +170,21 @@ class Handler(BaseHTTPRequestHandler):
                     "time": dt.datetime.now(dt.timezone.utc).isoformat().replace("+00:00", "Z"),
                 }
                 return self.send_json(payload, 200 if healthy else 503)
+            if path == "/api/calendar":
+                # Release calendar / continue-watching batch: episodes of
+                # followed series inside a bounded window (see calendar.py).
+                parsed = parse_calendar_params(
+                    (query.get("ids") or [""])[0],
+                    (query.get("from") or [""])[0],
+                    (query.get("to") or [""])[0],
+                    (query.get("extra") or [""])[0],
+                )
+                if parsed is None:
+                    return self.send_json(
+                        {"error": "ids=<tmdb ids>&from=YYYY-MM-DD&to=YYYY-MM-DD required (bounded)"},
+                        400)
+                ids, start, end, extra = parsed
+                return self.send_json(calendar_batch(ids, start, end, extra))
             if path == "/api/downloads/match":
                 keys = [item.strip() for item in (query.get("keys") or [""])[0].split(",") if item.strip()]
                 return self.send_json({"items": match_downloads(keys[:MAX_KEYS], force)})

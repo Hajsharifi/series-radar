@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { Link, useParams } from "react-router-dom";
+import { Link, useParams, useSearchParams } from "react-router-dom";
 import { BackButton } from "../components/BackButton";
 import { useQuery } from "@tanstack/react-query";
 import { cachedFetchJson } from "../lib/offline";
@@ -78,6 +78,9 @@ function ReleaseRow({
 export function MovieDetailsPage() {
   const { id } = useParams();
   const movieId = Number(id);
+  // «ادامه تماشا» re-play deep link opens the sources panel directly.
+  const [searchParams] = useSearchParams();
+  const linkedSources = searchParams.get("sources") === "1";
   const favorites = useMovieFavorites();
   const tracked = useMovieTrack();
   const [movie, setMovie] = useState<Movie | null>(() => findCachedMovie(movieId));
@@ -398,7 +401,15 @@ export function MovieDetailsPage() {
 
           <DownloadPanel keyName={downloadKey} enabled={Boolean(favorite) || archived} />
 
-          <SourcesPanel type="movie" tmdbId={movieId} posterUrl={backdrop} />
+          <SourcesPanel
+            type="movie"
+            tmdbId={movieId}
+            posterUrl={backdrop}
+            title={movie.title}
+            originalTitle={movie.originalTitle}
+            posterPath={movie.posterPath}
+            autoOpen={linkedSources}
+          />
 
           {movie.overview && (
             <div>

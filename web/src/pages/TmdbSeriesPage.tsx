@@ -1,5 +1,5 @@
 import { useMemo, useState, type ReactNode } from "react";
-import { Link, useParams } from "react-router-dom";
+import { Link, useParams, useSearchParams } from "react-router-dom";
 import { BackButton } from "../components/BackButton";
 import { useQuery } from "@tanstack/react-query";
 import { cachedFetchJson } from "../lib/offline";
@@ -101,6 +101,11 @@ function Info({ label, value }: { label: string; value: ReactNode }) {
 export default function TmdbSeriesPage() {
   const { id } = useParams<{ id: string }>();
   const showId = Number(id);
+  // Calendar / «ادامه تماشا» deep link: preselect one episode's sources.
+  const [searchParams] = useSearchParams();
+  const linkedSeason = Number(searchParams.get("season")) || null;
+  const linkedEpisode = Number(searchParams.get("episode")) || null;
+  const linkedSources = searchParams.get("sources") === "1";
   const [openSeason, setOpenSeason] = useState<number | null>(null);
   const tracking = useEpisodeTracking();
   const favorites = useFavorites();
@@ -355,13 +360,17 @@ export default function TmdbSeriesPage() {
       <DownloadPanel keyName={seriesDownloadKey(showId, "tmdb")} enabled={Boolean(favorite)} />
 
       <SourcesPanel
-        key={`${latestAired?.season ?? 1}-${latestAired?.number ?? 1}`}
+        key={`${linkedSeason ?? latestAired?.season ?? 1}-${linkedEpisode ?? latestAired?.number ?? 1}-${linkedSources ? "open" : "closed"}`}
         type="tv"
         tmdbId={showId}
         seasons={sourceSeasons}
-        defaultSeason={latestAired?.season ?? 1}
-        defaultEpisode={latestAired?.number ?? 1}
+        defaultSeason={linkedSeason ?? latestAired?.season ?? 1}
+        defaultEpisode={linkedEpisode ?? latestAired?.number ?? 1}
         posterUrl={backdrop(show.posterPath)}
+        title={show.title}
+        originalTitle={show.originalTitle}
+        posterPath={show.posterPath}
+        autoOpen={linkedSources}
       />
 
       {/* Seasons / episodes */}

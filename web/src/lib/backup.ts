@@ -4,6 +4,11 @@ import { getMovieFavorites, replaceMovieFavorites } from "./movie-favorites";
 import { getTrackedMovies } from "./movie-track";
 import { STORAGE_KEYS } from "./storage-keys";
 import { notifyEpisodeTrackingChanged } from "./episode-tracking";
+import {
+  loadPlayHistory,
+  replacePlayHistory,
+  type PlayHistory,
+} from "./play-history";
 
 export interface BackupData {
   version: number;
@@ -13,6 +18,8 @@ export interface BackupData {
   trackedMovies: ReturnType<typeof getTrackedMovies>;
   /** Watched episode ids, namespaced by `tmdb:` / `tvmaze:`. */
   episodeTracking?: Record<string, number[]>;
+  /** Last-played titles for «ادامه تماشا». */
+  playHistory?: PlayHistory;
 }
 
 const EPISODE_KEY = STORAGE_KEYS.episodeTracking;
@@ -25,6 +32,7 @@ export function exportBackup(): BackupData {
     movieFavorites: getMovieFavorites(),
     trackedMovies: getTrackedMovies(),
     episodeTracking: readEpisodeTracking(),
+    playHistory: loadPlayHistory(),
   };
 }
 
@@ -69,6 +77,9 @@ export function importBackup(jsonText: string): { ok: boolean; error?: string } 
     localStorage.removeItem(STORAGE_KEYS.favoritesLegacy);
     replaceMovieFavorites(data.movieFavorites);
     localStorage.setItem(STORAGE_KEYS.movieTrack, JSON.stringify(data.trackedMovies));
+    if (data.playHistory) {
+      replacePlayHistory(data.playHistory);
+    }
     if (data.episodeTracking) {
       localStorage.setItem(EPISODE_KEY, JSON.stringify(data.episodeTracking));
       notifyEpisodeTrackingChanged();

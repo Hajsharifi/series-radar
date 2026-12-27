@@ -27,6 +27,8 @@ export const STORAGE_KEYS = {
   /** Watched-episode progress, keyed by `tmdb:<showId>`. */
   movieTrack: "sr:movie-track:v1",
   episodeTracking: "sr:episode-tracking:v2",
+  /** Last-played episode/movie per title («ادامه تماشا»), explicit plays only. */
+  playHistory: "sr:play-history:v1",
   episodeTrackingLegacy: "sr:episode-tracking:v1",
   /** Movies the user removed from the catalogue, plus their "don't ask again" flag. */
   movieRemovals: "sr:movie-removals:v1",
@@ -71,6 +73,7 @@ export const PERSONAL_KEYS: readonly string[] = [
   STORAGE_KEYS.movieTrack,
   STORAGE_KEYS.episodeTracking,
   STORAGE_KEYS.episodeTrackingLegacy,
+  STORAGE_KEYS.playHistory,
   STORAGE_KEYS.movieRemovals,
   STORAGE_KEYS.movieRemovalsDismissed,
   STORAGE_KEYS.searchHistory,

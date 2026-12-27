@@ -24,6 +24,7 @@ import {
   type OfflineDownloadsList,
 } from "../lib/offline-downloads";
 import { EmptyState } from "../components/StateViews";
+import { recordEpisodePlay, recordMoviePlay } from "../lib/play-history";
 
 /**
  * «دانلودها»: CCloud files downloaded onto the phone for offline playback.
@@ -31,6 +32,24 @@ import { EmptyState } from "../components/StateViews";
  * themselves run in a foreground service, so leaving this page (or the app)
  * does not stop them.
  */
+/** Offline playback counts for «ادامه تماشا» exactly like a streamed play. */
+function recordOfflinePlay(item: OfflineDownload): void {
+  // Download titles carry an "SxxExx" suffix for episodes; the card title
+  // is refreshed from the calendar batch, so this is only a fallback.
+  const title = item.title.replace(/\s+S\d{2}E\d{2}$/, "");
+  if (item.type === "tv" && item.tmdbId > 0 && item.season > 0 && item.episode > 0) {
+    recordEpisodePlay({
+      showId: item.tmdbId,
+      title,
+      season: item.season,
+      episode: item.episode,
+      via: "download",
+    });
+  } else if (item.type === "movie" && item.tmdbId > 0) {
+    recordMoviePlay({ movieId: item.tmdbId, title, via: "download" });
+  }
+}
+
 export function DownloadsPage() {
   const [data, setData] = useState<OfflineDownloadsList | null>(() =>
     listOfflineDownloads(),
@@ -243,7 +262,10 @@ function DownloadRow({
         {item.status === "completed" && (
           <button
             type="button"
-            onClick={() => playOfflineDownload(item.id)}
+            onClick={() => {
+              recordOfflinePlay(item);
+              playOfflineDownload(item.id);
+            }}
             className="flex items-center gap-1.5 rounded-xl bg-emerald-400/15 px-3.5 py-2 text-caption font-semibold text-emerald-200"
           >
             <Play className="h-4 w-4" fill="currentColor" strokeWidth={0} />

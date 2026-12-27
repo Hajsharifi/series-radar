@@ -14,6 +14,7 @@ import {
   isCacheKey,
 } from "./storage-keys";
 import { EPISODE_TRACKING_EVENT } from "./episode-tracking";
+import { PLAY_HISTORY_EVENT } from "./play-history";
 import { SEARCH_HISTORY_EVENT } from "./searchHistory";
 
 /** What «حذف همهٔ ستاره‌ها» deletes, in the order the confirm dialog lists it. */
@@ -26,6 +27,7 @@ export const PERSONAL_STORE_LABELS: Readonly<Record<string, string>> = {
   [STORAGE_KEYS.movieTrack]: "فیلم‌های زیر نظر",
   [STORAGE_KEYS.episodeTracking]: "قسمت‌های دیده‌شده",
   [STORAGE_KEYS.episodeTrackingLegacy]: "قسمت‌های دیده‌شده (قدیمی)",
+  [STORAGE_KEYS.playHistory]: "ادامه تماشا (آخرین پخش‌ها)",
   [STORAGE_KEYS.movieRemovals]: "تاریخچهٔ فیلم‌های حذف‌شده",
   [STORAGE_KEYS.movieRemovalsDismissed]: "فیلم‌های «دیگر نپرس»",
   [STORAGE_KEYS.searchHistory]: "تاریخچهٔ جستجو",
@@ -43,6 +45,7 @@ const PERSONAL_STORE_EVENTS: readonly string[] = [
   "sr-movie-track-changed",
   "sr-movie-removals-changed",
   EPISODE_TRACKING_EVENT,
+  PLAY_HISTORY_EVENT,
   SEARCH_HISTORY_EVENT,
 ];
 

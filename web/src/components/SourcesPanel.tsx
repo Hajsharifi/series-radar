@@ -33,6 +33,7 @@ import {
   subtitleForDirectRow,
   type SubtitleOption,
 } from "../lib/subtitles";
+import { recordEpisodePlay, recordMoviePlay, type PlayVia } from "../lib/play-history";
 
 export interface SeasonOption {
   season: number;
@@ -189,13 +190,17 @@ function DirectRow({
   );
 }
 
-function TorrentRow({ item }: { item: TorrentSource }) {
+function TorrentRow({ item, onPlay }: { item: TorrentSource; onPlay?: () => void }) {
   const target = item.magnet || item.url;
   return (
     <div className="flex items-center gap-2 rounded-xl border border-edge/10 bg-black/20 px-2.5 py-2">
       <button
         type="button"
-        onClick={() => target && openExternalUrl(target)}
+        onClick={() => {
+          if (!target) return;
+          onPlay?.();
+          openExternalUrl(target);
+        }}
         className="flex min-w-0 flex-1 items-center gap-2 text-right"
         title={item.release}
       >
@@ -423,6 +428,10 @@ export function SourcesPanel({
   defaultSeason = 1,
   defaultEpisode = 1,
   posterUrl,
+  title,
+  originalTitle,
+  posterPath,
+  autoOpen = false,
 }: {
   type: "movie" | "tv";
   tmdbId: number;
@@ -430,8 +439,14 @@ export function SourcesPanel({
   defaultSeason?: number;
   defaultEpisode?: number;
   posterUrl?: string | null;
+  /** Title/poster recorded into «ادامه تماشا» when a source actually plays. */
+  title?: string;
+  originalTitle?: string | null;
+  posterPath?: string | null;
+  /** Open expanded (calendar / continue-watching deep link). */
+  autoOpen?: boolean;
 }) {
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(autoOpen);
   const [season, setSeason] = useState(defaultSeason);
   const [episode, setEpisode] = useState(defaultEpisode);
   const [subtitleEnabled, setSubtitleEnabled] = useState(true);
@@ -501,6 +516,32 @@ export function SourcesPanel({
         ).padStart(2, "0")}`
       : data.title
     : "";
+
+  // Explicit play signal for «ادامه تماشا»: only an actual play/open counts,
+  // never merely viewing this panel or starting a download.
+  const recordPlay = (via: PlayVia) => {
+    const playedTitle = title || data?.title;
+    if (!playedTitle) return;
+    if (type === "tv") {
+      recordEpisodePlay({
+        showId: tmdbId,
+        title: playedTitle,
+        originalTitle: originalTitle ?? null,
+        posterPath: posterPath ?? null,
+        season: data?.season ?? season,
+        episode: data?.episode ?? episode,
+        via,
+      });
+    } else {
+      recordMoviePlay({
+        movieId: tmdbId,
+        title: playedTitle,
+        originalTitle: originalTitle ?? null,
+        posterPath: posterPath ?? null,
+        via,
+      });
+    }
+  };
 
   const handleDownload = (
     item: DirectSource,
@@ -683,7 +724,10 @@ export function SourcesPanel({
                   playLabel={playLabel}
                   subtitleAttached={Boolean(attached)}
                   downloadState={findDownloadByUrl(downloads, item.url)}
-                  onPlay={() => playDirectVideo(item.url, displayTitle, attached)}
+                  onPlay={() => {
+                    recordPlay("stream");
+                    playDirectVideo(item.url, displayTitle, attached);
+                  }}
                   onDownload={() => handleDownload(item, attached)}
                 />
               );
@@ -732,7 +776,11 @@ export function SourcesPanel({
               onRetry={() => query.refetch()}
             />
             {data.torrentio.items.map((item, index) => (
-              <TorrentRow key={`${item.magnet || item.url}-${index}`} item={item} />
+              <TorrentRow
+                key={`${item.magnet || item.url}-${index}`}
+                item={item}
+                onPlay={() => recordPlay("torrent")}
+              />
             ))}
             {data.torrentio.items.length > 0 && (
               <p className="text-micro text-muted">
