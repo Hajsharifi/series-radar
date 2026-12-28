@@ -5,9 +5,11 @@ import { Captions, Check, ChevronDown, Copy, Download, Magnet, Pause, Play, Refr
 import {
   directPlayLabel,
   getPlayerDiagnostics,
+  hasInternalPlayer,
   isNativeApp,
   openExternalUrl,
   playDirectVideo,
+  playInternalVideo,
   type PlayerDiagnostics,
 } from "../lib/native";
 import { toPersianDigits } from "../lib/date";
@@ -33,7 +35,13 @@ import {
   subtitleForDirectRow,
   type SubtitleOption,
 } from "../lib/subtitles";
-import { recordEpisodePlay, recordMoviePlay, type PlayVia } from "../lib/play-history";
+import {
+  episodeMediaKey,
+  movieMediaKey,
+  recordEpisodePlay,
+  recordMoviePlay,
+  type PlayVia,
+} from "../lib/play-history";
 
 export interface SeasonOption {
   season: number;
@@ -109,24 +117,31 @@ function downloadButtonLabel(state: OfflineDownload | null): string {
 function DirectRow({
   item,
   playLabel,
+  internalSupported,
   subtitleAttached,
   downloadState,
   onPlay,
+  onPlayInternal,
   onDownload,
 }: {
   item: DirectSource;
   playLabel: string;
+  internalSupported: boolean;
   subtitleAttached: boolean;
   downloadState: OfflineDownload | null;
   onPlay: () => void;
+  onPlayInternal: () => void;
   onDownload: () => void;
 }) {
+  const primaryLabel = internalSupported ? "پخش داخلی" : playLabel;
+  const primaryAction = internalSupported ? onPlayInternal : onPlay;
   return (
-    <div className="flex items-center gap-2 rounded-xl border border-edge/10 bg-black/20 px-2.5 py-2">
+    <div className="rounded-xl border border-edge/10 bg-black/20 px-2.5 py-2">
+    <div className="flex items-center gap-2">
       <button
         type="button"
-        onClick={onPlay}
-        aria-label={`${playLabel}: ${item.filename}`}
+        onClick={primaryAction}
+        aria-label={`${primaryLabel}: ${item.filename}`}
         className="flex min-w-0 flex-1 items-center gap-2 text-right"
         title={item.filename}
       >
@@ -147,7 +162,7 @@ function DirectRow({
             >
               {directKindLabel(item.kind)}
             </span>
-            <span className="text-micro font-medium text-sky-300">{playLabel}</span>
+            <span className="text-micro font-medium text-sky-300">{primaryLabel}</span>
             {subtitleAttached && (
               <span className="rounded-full bg-violet-400/12 px-1.5 py-0.5 text-micro font-medium text-violet-300">
                 + زیرنویس فارسی
@@ -186,6 +201,29 @@ function DirectRow({
         {downloadButtonLabel(downloadState)}
       </button>
       <CopyButton text={item.url} label="کپی کردن لینک مستقیم" />
+    </div>
+    {internalSupported && (
+      <div className="mt-2 flex flex-wrap items-center gap-2">
+        <button
+          type="button"
+          onClick={onPlayInternal}
+          className="flex items-center gap-1.5 rounded-lg bg-emerald-400/15 px-3 py-1.5 text-micro font-semibold text-emerald-200"
+        >
+          <Play className="h-3.5 w-3.5" fill="currentColor" strokeWidth={0} />
+          پخش داخلی
+        </button>
+        <button
+          type="button"
+          onClick={onPlay}
+          className="flex items-center gap-1.5 rounded-lg bg-white/8 px-3 py-1.5 text-micro font-semibold text-ink-100"
+        >
+          {playLabel}
+        </button>
+        <span className="text-micro text-muted">
+          پخش داخلی ادامهٔ پخش و زیرنویس فارسی دارد؛ اگر کدک فایل روی گوشی باز نشد، MX Player را بزنید.
+        </span>
+      </div>
+    )}
     </div>
   );
 }
@@ -488,8 +526,10 @@ export function SourcesPanel({
   });
   const diagnostics: PlayerDiagnostics | null = useMemo(() => getPlayerDiagnostics(), []);
   const playLabel = directPlayLabel(diagnostics);
-  const directHint =
-    diagnostics && diagnostics.mxPackages.length > 0
+  const internalSupported = useMemo(() => hasInternalPlayer(), []);
+  const directHint = internalSupported
+    ? "«پخش داخلی» فایل را داخل خود اپ با زیرنویس فارسی پخش می‌کند و موقعیت پخش برای ادامهٔ بعدی ذخیره می‌شود؛ «پخش با MX Player» هم کنار هر فایل هست."
+    : diagnostics && diagnostics.mxPackages.length > 0
       ? "با ضربه روی هر فایل، پخش مستقیم در MX Player گوشی شروع می‌شود."
       : diagnostics
         ? "MX Player روی گوشی پیدا نشد؛ با ضربه روی هر فایل انتخاب پخش‌کننده باز می‌شود و دکمهٔ کپی لینک هم کنار هر فایل هست."
@@ -729,11 +769,32 @@ export function SourcesPanel({
                   key={item.url}
                   item={item}
                   playLabel={playLabel}
+                  internalSupported={internalSupported}
                   subtitleAttached={Boolean(attached)}
                   downloadState={findDownloadByUrl(downloads, item.url)}
                   onPlay={() => {
                     recordPlay("stream");
                     playDirectVideo(item.url, displayTitle, attached);
+                  }}
+                  onPlayInternal={() => {
+                    recordPlay("internal");
+                    const started = playInternalVideo({
+                      url: item.url,
+                      title: displayTitle,
+                      subtitle: attached,
+                      mediaKey:
+                        type === "tv"
+                          ? episodeMediaKey(
+                              tmdbId,
+                              data.season ?? season,
+                              data.episode ?? episode,
+                            )
+                          : movieMediaKey(tmdbId),
+                    });
+                    if (!started) {
+                      // Shell rejected it: never leave a tap doing nothing.
+                      playDirectVideo(item.url, displayTitle, attached);
+                    }
                   }}
                   onDownload={() => handleDownload(item, attached)}
                 />

@@ -1,0 +1,729 @@
+package com.serieradar.app;
+
+import android.app.Activity;
+import android.content.pm.ActivityInfo;
+import android.graphics.Color;
+import android.graphics.Typeface;
+import android.net.Uri;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.view.Gravity;
+import android.view.View;
+import android.view.WindowManager;
+import android.widget.Button;
+import android.widget.FrameLayout;
+import android.widget.LinearLayout;
+import android.widget.TextView;
+import android.widget.Toast;
+
+import androidx.core.content.FileProvider;
+import androidx.media3.common.C;
+import androidx.media3.common.MediaItem;
+import androidx.media3.common.MimeTypes;
+import androidx.media3.common.PlaybackException;
+import androidx.media3.common.Player;
+import androidx.media3.datasource.DefaultDataSource;
+import androidx.media3.datasource.DefaultHttpDataSource;
+import androidx.media3.exoplayer.DefaultLoadControl;
+import androidx.media3.exoplayer.DefaultRenderersFactory;
+import androidx.media3.exoplayer.ExoPlayer;
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory;
+import androidx.media3.exoplayer.trackselection.DefaultTrackSelector;
+import androidx.media3.ui.CaptionStyleCompat;
+import androidx.media3.ui.PlayerView;
+
+import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
+import java.io.InputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.nio.charset.StandardCharsets;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+
+/**
+ * «پخش داخلی»: Media3 ExoPlayer inside the app, so a CCloud direct file or
+ * a downloaded offline file plays without leaving Series Radar, with the
+ * auto-picked Persian subtitle attached as an SRT sidecar.
+ *
+ * Honest codec limits: ExoPlayer uses the phone's own decoders, so some
+ * MKV/HEVC/AC3/DTS files will not play here even though MX Player (own
+ * codecs) handles them. Playback errors surface a Persian explanation and
+ * a one-tap «پخش با MX Player» fallback carrying the same URL + subtitle;
+ * the MX action also stays available in the top bar at all times.
+ *
+ * Resume: position is saved per media key (PlayerProgressStore) every few
+ * seconds and on exit; reopening the same title continues where it left
+ * off, and the web layer reads the positions back into «ادامه تماشا».
+ * Subtitle offset shifts the SRT timings (PlayerLogic.shiftSrt) and is
+ * remembered per title.
+ */
+public class PlayerActivity extends Activity {
+
+    static final String EXTRA_URL = "url";
+    static final String EXTRA_LOCAL_PATH = "localPath";
+    static final String EXTRA_TITLE = "title";
+    static final String EXTRA_SUBTITLE_URL = "subtitleUrl";
+    static final String EXTRA_SUBTITLE_LOCAL_PATH = "subtitleLocalPath";
+    static final String EXTRA_SUBTITLE_NAME = "subtitleName";
+    static final String EXTRA_MEDIA_KEY = "mediaKey";
+
+    private static final int MAX_SUBTITLE_BYTES = 2 * 1024 * 1024;
+    private static final long SUBTITLE_WAIT_MS = 6_000L;
+
+    private ExoPlayer player;
+    private PlayerView playerView;
+    private TextView statusText;
+    private TextView offsetLabel;
+    private Button subtitleToggleButton;
+    private View topBar;
+    private View controlRow;
+    private View errorOverlay;
+    private TextView errorText;
+    private Button restartButton;
+
+    private String videoUrl = "";
+    private String localPath = "";
+    private String title = "";
+    private String subtitleUrl = "";
+    private String subtitleLocalPath = "";
+    private String subtitleName = "فارسی";
+    private String mediaKey = "";
+
+    private String originalSrt = null;
+    private boolean subtitleEnabled = true;
+    private long subtitleOffsetMs = 0L;
+    private boolean started = false;
+    private boolean wasPlaying = false;
+    private long resumeMs = 0L;
+
+    private final Handler handler = new Handler(Looper.getMainLooper());
+    private final ExecutorService subtitleExecutor = Executors.newSingleThreadExecutor();
+    private final Runnable progressSaver = new Runnable() {
+        @Override
+        public void run() {
+            saveProgress();
+            handler.postDelayed(this, 5_000L);
+        }
+    };
+
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        hideSystemBars();
+
+        videoUrl = extra(EXTRA_URL);
+        localPath = extra(EXTRA_LOCAL_PATH);
+        title = extra(EXTRA_TITLE);
+        subtitleUrl = extra(EXTRA_SUBTITLE_URL);
+        subtitleLocalPath = extra(EXTRA_SUBTITLE_LOCAL_PATH);
+        subtitleName = MainActivity.sanitizeSubtitleName(extra(EXTRA_SUBTITLE_NAME));
+        mediaKey = PlayerLogic.sanitizeMediaKey(extra(EXTRA_MEDIA_KEY));
+
+        if (!isPlayableSource()) {
+            Toast.makeText(this, "لینک پخش معتبر نیست", Toast.LENGTH_LONG).show();
+            finish();
+            return;
+        }
+        // A bad subtitle must never block playback.
+        if (!subtitleUrl.isEmpty() && !MainActivity.isHttpVideoUrl(subtitleUrl)) {
+            subtitleUrl = "";
+        }
+        if (!subtitleLocalPath.isEmpty() && !isAppStorageFile(subtitleLocalPath)) {
+            subtitleLocalPath = "";
+        }
+        subtitleOffsetMs = PlayerProgressStore.subtitleOffsetMs(this, mediaKey);
+        resumeMs = PlayerLogic.resumePositionMs(
+                PlayerProgressStore.positionMs(this, mediaKey),
+                PlayerProgressStore.durationMs(this, mediaKey));
+
+        buildUi();
+        buildPlayer();
+        prepareWithSubtitle();
+    }
+
+    private String extra(String key) {
+        String value = getIntent() == null ? null : getIntent().getStringExtra(key);
+        return value == null ? "" : value.trim();
+    }
+
+    private boolean isPlayableSource() {
+        if (!localPath.isEmpty()) return isAppStorageFile(localPath);
+        return MainActivity.isHttpVideoUrl(videoUrl);
+    }
+
+    /** Local files may only come from the app's own storage (downloads). */
+    private boolean isAppStorageFile(String path) {
+        try {
+            File file = new File(path);
+            if (!file.isFile() || file.length() == 0) return false;
+            String canonical = file.getCanonicalPath();
+            File[] roots = {
+                    getExternalFilesDir(null), getFilesDir(), getCacheDir(),
+            };
+            for (File root : roots) {
+                if (root != null && canonical.startsWith(
+                        root.getCanonicalPath() + File.separator)) {
+                    return true;
+                }
+            }
+            return false;
+        } catch (Exception ignored) {
+            return false;
+        }
+    }
+
+    private Uri videoUri() {
+        return localPath.isEmpty() ? Uri.parse(videoUrl) : Uri.fromFile(new File(localPath));
+    }
+
+    // ------------------------------------------------------------------ UI
+
+    private void buildUi() {
+        FrameLayout root = new FrameLayout(this);
+        root.setBackgroundColor(Color.BLACK);
+
+        playerView = new PlayerView(this);
+        playerView.setShowBuffering(PlayerView.SHOW_BUFFERING_ALWAYS);
+        playerView.setControllerShowTimeoutMs(4_000);
+        playerView.setKeepScreenOn(true);
+        if (playerView.getSubtitleView() != null) {
+            playerView.getSubtitleView().setStyle(new CaptionStyleCompat(
+                    Color.WHITE, Color.TRANSPARENT, Color.TRANSPARENT,
+                    CaptionStyleCompat.EDGE_TYPE_OUTLINE, Color.BLACK, null));
+            playerView.getSubtitleView().setFractionalTextSize(0.055f);
+        }
+        root.addView(playerView, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT));
+
+        statusText = new TextView(this);
+        statusText.setTextColor(Color.WHITE);
+        statusText.setTextSize(15);
+        statusText.setGravity(Gravity.CENTER);
+        statusText.setText("در حال آماده‌سازی پخش…");
+        FrameLayout.LayoutParams statusParams = new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.CENTER);
+        root.addView(statusText, statusParams);
+
+        topBar = buildTopBar();
+        FrameLayout.LayoutParams topParams = new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.TOP);
+        root.addView(topBar, topParams);
+
+        controlRow = buildControlRow();
+        FrameLayout.LayoutParams rowParams = new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
+        rowParams.bottomMargin = dp(76);
+        root.addView(controlRow, rowParams);
+
+        errorOverlay = buildErrorOverlay();
+        errorOverlay.setVisibility(View.GONE);
+        root.addView(errorOverlay, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT));
+
+        playerView.setControllerVisibilityListener(
+                (PlayerView.ControllerVisibilityListener) visibility -> {
+            topBar.setVisibility(visibility);
+            controlRow.setVisibility(visibility);
+            if (visibility == View.VISIBLE) hideSystemBars();
+        });
+
+        setContentView(root);
+    }
+
+    private View buildTopBar() {
+        LinearLayout bar = new LinearLayout(this);
+        bar.setOrientation(LinearLayout.HORIZONTAL);
+        bar.setGravity(Gravity.CENTER_VERTICAL);
+        bar.setPadding(dp(10), dp(8), dp(10), dp(8));
+        bar.setBackgroundColor(0x66000000);
+
+        Button back = chipButton("بازگشت");
+        back.setOnClickListener(v -> finish());
+        bar.addView(back);
+
+        TextView titleView = new TextView(this);
+        titleView.setText(title.isEmpty() ? "پخش داخلی" : title);
+        titleView.setTextColor(Color.WHITE);
+        titleView.setTextSize(15);
+        titleView.setTypeface(Typeface.DEFAULT_BOLD);
+        titleView.setSingleLine(true);
+        titleView.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        LinearLayout.LayoutParams titleParams = new LinearLayout.LayoutParams(
+                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        titleParams.setMargins(dp(10), 0, dp(10), 0);
+        bar.addView(titleView, titleParams);
+
+        restartButton = chipButton("از اول");
+        restartButton.setVisibility(resumeMs > 0 ? View.VISIBLE : View.GONE);
+        restartButton.setOnClickListener(v -> {
+            if (player != null) player.seekTo(0);
+            restartButton.setVisibility(View.GONE);
+        });
+        bar.addView(restartButton);
+
+        Button mx = chipButton("پخش با MX Player");
+        mx.setOnClickListener(v -> openInMxPlayer());
+        bar.addView(mx);
+        return bar;
+    }
+
+    private View buildControlRow() {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(dp(8), dp(6), dp(8), dp(6));
+        row.setBackgroundColor(0x66000000);
+
+        Button back10 = chipButton("۱۰ ثانیه عقب");
+        back10.setOnClickListener(v -> seekBy(-10_000L));
+        row.addView(back10);
+
+        Button forward10 = chipButton("۱۰ ثانیه جلو");
+        forward10.setOnClickListener(v -> seekBy(10_000L));
+        row.addView(forward10);
+
+        Button speed = chipButton(PlayerLogic.toPersianDigits(
+                "سرعت " + PlayerLogic.speedLabel(1.0f)));
+        speed.setOnClickListener(v -> {
+            if (player == null) return;
+            float next = PlayerLogic.nextSpeed(player.getPlaybackParameters().speed);
+            player.setPlaybackSpeed(next);
+            speed.setText(PlayerLogic.toPersianDigits(
+                    "سرعت " + PlayerLogic.speedLabel(next)));
+        });
+        row.addView(speed);
+
+        subtitleToggleButton = chipButton("زیرنویس: روشن");
+        subtitleToggleButton.setOnClickListener(v -> {
+            subtitleEnabled = !subtitleEnabled;
+            applySubtitleEnabled();
+        });
+        row.addView(subtitleToggleButton);
+
+        Button offsetMinus = chipButton("زیرنویس −۰٫۵ث");
+        offsetMinus.setOnClickListener(v -> changeSubtitleOffset(-500L));
+        row.addView(offsetMinus);
+
+        offsetLabel = new TextView(this);
+        offsetLabel.setTextColor(Color.WHITE);
+        offsetLabel.setTextSize(13);
+        offsetLabel.setPadding(dp(4), 0, dp(4), 0);
+        updateOffsetLabel();
+        row.addView(offsetLabel);
+
+        Button offsetPlus = chipButton("زیرنویس +۰٫۵ث");
+        offsetPlus.setOnClickListener(v -> changeSubtitleOffset(500L));
+        row.addView(offsetPlus);
+        return row;
+    }
+
+    private View buildErrorOverlay() {
+        LinearLayout overlay = new LinearLayout(this);
+        overlay.setOrientation(LinearLayout.VERTICAL);
+        overlay.setGravity(Gravity.CENTER);
+        overlay.setPadding(dp(24), dp(24), dp(24), dp(24));
+        overlay.setBackgroundColor(0xE6000000);
+
+        errorText = new TextView(this);
+        errorText.setTextColor(Color.WHITE);
+        errorText.setTextSize(16);
+        errorText.setGravity(Gravity.CENTER);
+        overlay.addView(errorText);
+
+        LinearLayout buttons = new LinearLayout(this);
+        buttons.setOrientation(LinearLayout.HORIZONTAL);
+        buttons.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams buttonsParams = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT);
+        buttonsParams.topMargin = dp(18);
+        overlay.addView(buttons, buttonsParams);
+
+        Button retry = chipButton("تلاش دوباره");
+        retry.setOnClickListener(v -> {
+            errorOverlay.setVisibility(View.GONE);
+            if (player != null) {
+                player.prepare();
+                player.play();
+            }
+        });
+        buttons.addView(retry);
+
+        Button mx = chipButton("پخش با MX Player");
+        mx.setOnClickListener(v -> openInMxPlayer());
+        buttons.addView(mx);
+
+        Button back = chipButton("بازگشت");
+        back.setOnClickListener(v -> finish());
+        buttons.addView(back);
+        return overlay;
+    }
+
+    private Button chipButton(String text) {
+        Button button = new Button(this);
+        button.setText(text);
+        button.setTextColor(Color.WHITE);
+        button.setTextSize(13);
+        button.setAllCaps(false);
+        button.setBackgroundColor(0x33FFFFFF);
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT);
+        params.setMargins(dp(3), 0, dp(3), 0);
+        button.setLayoutParams(params);
+        button.setPadding(dp(10), dp(4), dp(10), dp(4));
+        return button;
+    }
+
+    private int dp(int value) {
+        return Math.round(value * getResources().getDisplayMetrics().density);
+    }
+
+    private void hideSystemBars() {
+        getWindow().getDecorView().setSystemUiVisibility(
+                View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+                        | View.SYSTEM_UI_FLAG_FULLSCREEN
+                        | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+                        | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+                        | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+                        | View.SYSTEM_UI_FLAG_LAYOUT_STABLE);
+    }
+
+    // -------------------------------------------------------------- player
+
+    private void buildPlayer() {
+        DefaultHttpDataSource.Factory httpFactory = new DefaultHttpDataSource.Factory()
+                .setUserAgent("SeriesRadar-Android")
+                .setAllowCrossProtocolRedirects(true)
+                .setConnectTimeoutMs(15_000)
+                .setReadTimeoutMs(20_000);
+        DefaultDataSource.Factory dataSourceFactory =
+                new DefaultDataSource.Factory(this, httpFactory);
+
+        DefaultTrackSelector trackSelector = new DefaultTrackSelector(this);
+        trackSelector.setParameters(trackSelector.buildUponParameters()
+                .setPreferredTextLanguage("fa")
+                .setPreferredAudioLanguage("fa"));
+
+        player = new ExoPlayer.Builder(this)
+                .setRenderersFactory(new DefaultRenderersFactory(this)
+                        .setEnableDecoderFallback(true))
+                .setMediaSourceFactory(new DefaultMediaSourceFactory(dataSourceFactory))
+                .setTrackSelector(trackSelector)
+                .setLoadControl(new DefaultLoadControl.Builder()
+                        .setBufferDurationsMs(15_000, 60_000, 2_500, 5_000)
+                        .build())
+                .setSeekBackIncrementMs(10_000)
+                .setSeekForwardIncrementMs(10_000)
+                .build();
+        playerView.setPlayer(player);
+        player.addListener(new Player.Listener() {
+            @Override
+            public void onPlaybackStateChanged(int state) {
+                if (state == Player.STATE_BUFFERING) {
+                    statusText.setText("در حال بارگذاری…");
+                    statusText.setVisibility(View.VISIBLE);
+                } else if (state == Player.STATE_READY) {
+                    statusText.setVisibility(View.GONE);
+                } else if (state == Player.STATE_ENDED) {
+                    PlayerProgressStore.clear(PlayerActivity.this, mediaKey);
+                    statusText.setText("پخش تمام شد");
+                    statusText.setVisibility(View.VISIBLE);
+                }
+            }
+
+            @Override
+            public void onPlayerError(PlaybackException error) {
+                showError(error);
+            }
+        });
+    }
+
+    /**
+     * Fetches the Persian SRT first (our own API, small file; local for
+     * downloads) so playback starts once, already subtitled and resumed.
+     * If the subtitle cannot be fetched quickly, the video starts without
+     * it and says so — a subtitle problem never blocks playback.
+     */
+    private void prepareWithSubtitle() {
+        boolean hasSubtitle = !subtitleUrl.isEmpty() || !subtitleLocalPath.isEmpty();
+        if (!hasSubtitle) {
+            startPlayback(null);
+            return;
+        }
+        handler.postDelayed(() -> {
+            if (!started) {
+                Toast.makeText(this,
+                        "زیرنویس فارسی نیامد؛ پخش بدون زیرنویس شروع شد",
+                        Toast.LENGTH_LONG).show();
+                startPlayback(null);
+            }
+        }, SUBTITLE_WAIT_MS);
+        subtitleExecutor.execute(() -> {
+            String srt = fetchSubtitle();
+            handler.post(() -> {
+                if (started) return;
+                if (srt == null || srt.trim().isEmpty()) {
+                    Toast.makeText(this,
+                            "زیرنویس فارسی نیامد؛ پخش بدون زیرنویس شروع شد",
+                            Toast.LENGTH_LONG).show();
+                    startPlayback(null);
+                } else {
+                    originalSrt = srt;
+                    startPlayback(writeShiftedSubtitle());
+                }
+            });
+        });
+    }
+
+    private String fetchSubtitle() {
+        try {
+            byte[] bytes;
+            if (!subtitleLocalPath.isEmpty()) {
+                try (InputStream in = new FileInputStream(subtitleLocalPath)) {
+                    bytes = readCapped(in);
+                }
+            } else {
+                HttpURLConnection connection =
+                        (HttpURLConnection) new URL(subtitleUrl).openConnection();
+                connection.setConnectTimeout(10_000);
+                connection.setReadTimeout(10_000);
+                connection.setRequestProperty("User-Agent", "SeriesRadar-Android");
+                connection.setInstanceFollowRedirects(true);
+                try {
+                    if (connection.getResponseCode() / 100 != 2) return null;
+                    try (InputStream in = connection.getInputStream()) {
+                        bytes = readCapped(in);
+                    }
+                } finally {
+                    connection.disconnect();
+                }
+            }
+            if (bytes == null || bytes.length == 0) return null;
+            String text = new String(bytes, StandardCharsets.UTF_8);
+            return text.startsWith("\uFEFF") ? text.substring(1) : text;
+        } catch (Exception ignored) {
+            return null;
+        }
+    }
+
+    private byte[] readCapped(InputStream in) throws Exception {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        byte[] buffer = new byte[16 * 1024];
+        int read;
+        while ((read = in.read(buffer)) != -1) {
+            out.write(buffer, 0, read);
+            if (out.size() > MAX_SUBTITLE_BYTES) return null;
+        }
+        return out.toByteArray();
+    }
+
+    /** Writes the offset-shifted SRT to cache; returns its file URI. */
+    private Uri writeShiftedSubtitle() {
+        if (originalSrt == null) return null;
+        try {
+            File dir = new File(getCacheDir(), "player-subtitles");
+            if (!dir.exists() && !dir.mkdirs()) return null;
+            File file = new File(dir,
+                    PlayerLogic.sanitizeMediaKey(mediaKey).replace(':', '_') + ".srt");
+            try (FileOutputStream out = new FileOutputStream(file)) {
+                out.write(PlayerLogic.shiftSrt(originalSrt, subtitleOffsetMs)
+                        .getBytes(StandardCharsets.UTF_8));
+            }
+            return Uri.fromFile(file);
+        } catch (Exception ignored) {
+            return null;
+        }
+    }
+
+    private MediaItem buildMediaItem(Uri subtitleFileUri) {
+        MediaItem.Builder builder = new MediaItem.Builder()
+                .setUri(videoUri())
+                .setMediaId(mediaKey.isEmpty() ? videoUri().toString() : mediaKey);
+        if (subtitleFileUri != null) {
+            builder.setSubtitleConfigurations(java.util.Collections.singletonList(
+                    new MediaItem.SubtitleConfiguration.Builder(subtitleFileUri)
+                            .setMimeType(MimeTypes.APPLICATION_SUBRIP)
+                            .setLanguage("fa")
+                            .setLabel(subtitleName)
+                            .setSelectionFlags(C.SELECTION_FLAG_DEFAULT)
+                            .build()));
+        }
+        return builder.build();
+    }
+
+    private void startPlayback(Uri subtitleFileUri) {
+        if (started || player == null) return;
+        started = true;
+        player.setMediaItem(buildMediaItem(subtitleFileUri), resumeMs);
+        player.prepare();
+        player.play();
+        applySubtitleEnabled();
+        if (resumeMs > 0) {
+            Toast.makeText(this,
+                    "از " + PlayerLogic.formatClockFa(resumeMs) + " ادامه پیدا کرد",
+                    Toast.LENGTH_LONG).show();
+        }
+        handler.removeCallbacks(progressSaver);
+        handler.postDelayed(progressSaver, 5_000L);
+    }
+
+    private void seekBy(long deltaMs) {
+        if (player == null) return;
+        long target = Math.max(0L, player.getCurrentPosition() + deltaMs);
+        long duration = player.getDuration();
+        if (duration > 0) target = Math.min(target, duration);
+        player.seekTo(target);
+    }
+
+    private void applySubtitleEnabled() {
+        subtitleToggleButton.setText(subtitleEnabled ? "زیرنویس: روشن" : "زیرنویس: خاموش");
+        if (player == null) return;
+        player.setTrackSelectionParameters(player.getTrackSelectionParameters()
+                .buildUpon()
+                .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, !subtitleEnabled)
+                .build());
+    }
+
+    private void updateOffsetLabel() {
+        String sign = subtitleOffsetMs > 0 ? "+" : subtitleOffsetMs < 0 ? "−" : "";
+        String seconds = PlayerLogic.toPersianDigits(
+                String.format(java.util.Locale.ROOT, "%.1f",
+                        Math.abs(subtitleOffsetMs) / 1000.0));
+        offsetLabel.setText(sign + seconds + "ث");
+    }
+
+    private void changeSubtitleOffset(long deltaMs) {
+        if (originalSrt == null) {
+            Toast.makeText(this, "زیرنویس جداگانه‌ای برای جابه‌جایی نیست",
+                    Toast.LENGTH_SHORT).show();
+            return;
+        }
+        subtitleOffsetMs = Math.max(-PlayerLogic.MAX_SUBTITLE_OFFSET_MS,
+                Math.min(PlayerLogic.MAX_SUBTITLE_OFFSET_MS, subtitleOffsetMs + deltaMs));
+        PlayerProgressStore.saveSubtitleOffsetMs(this, mediaKey, subtitleOffsetMs);
+        updateOffsetLabel();
+        if (player == null || !started) return;
+        // Rebuild the item with re-shifted timings at the same position.
+        long position = player.getCurrentPosition();
+        boolean playing = player.getPlayWhenReady();
+        player.setMediaItem(buildMediaItem(writeShiftedSubtitle()), position);
+        player.prepare();
+        player.setPlayWhenReady(playing);
+        applySubtitleEnabled();
+    }
+
+    private void showError(PlaybackException error) {
+        saveProgress();
+        String message;
+        switch (error.errorCode) {
+            case PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED:
+            case PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT:
+            case PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS:
+                message = "اتصال به فایل قطع شد یا سرور فایل جواب نداد. "
+                        + "اینترنت گوشی را بررسی کنید و دوباره تلاش کنید؛ "
+                        + "یا همین فایل را با MX Player باز کنید.";
+                break;
+            case PlaybackException.ERROR_CODE_DECODER_INIT_FAILED:
+            case PlaybackException.ERROR_CODE_DECODER_QUERY_FAILED:
+            case PlaybackException.ERROR_CODE_DECODING_FAILED:
+            case PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED:
+            case PlaybackException.ERROR_CODE_DECODING_FORMAT_EXCEEDS_CAPABILITIES:
+            case PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED:
+            case PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED:
+            case PlaybackException.ERROR_CODE_PARSING_MANIFEST_MALFORMED:
+            case PlaybackException.ERROR_CODE_PARSING_MANIFEST_UNSUPPORTED:
+                message = "پخش داخلی این فایل را روی گوشی شما نمی‌تواند باز کند "
+                        + "(کدک‌هایی مثل HEVC یا صدای AC3/DTS به گوشی بستگی دارند). "
+                        + "همین فایل و زیرنویس فارسی را با MX Player باز کنید.";
+                break;
+            default:
+                message = "پخش داخلی ناموفق بود. دوباره تلاش کنید یا همین فایل "
+                        + "و زیرنویس فارسی را با MX Player باز کنید.";
+                break;
+        }
+        errorText.setText(message);
+        errorOverlay.setVisibility(View.VISIBLE);
+        statusText.setVisibility(View.GONE);
+    }
+
+    /** One-tap fallback: same file + same Persian subtitle in MX Player. */
+    private void openInMxPlayer() {
+        saveProgress();
+        if (player != null) player.pause();
+        Uri subtitleUri = null;
+        boolean local = !localPath.isEmpty();
+        Uri uri;
+        try {
+            if (local) {
+                uri = FileProvider.getUriForFile(this,
+                        "com.serieradar.app.fileprovider", new File(localPath));
+                if (!subtitleLocalPath.isEmpty()) {
+                    subtitleUri = FileProvider.getUriForFile(this,
+                            "com.serieradar.app.fileprovider",
+                            new File(subtitleLocalPath));
+                }
+            } else {
+                uri = Uri.parse(videoUrl);
+                if (!subtitleUrl.isEmpty()) subtitleUri = Uri.parse(subtitleUrl);
+            }
+        } catch (Exception ignored) {
+            Toast.makeText(this, "باز کردن در MX Player ممکن نشد",
+                    Toast.LENGTH_LONG).show();
+            return;
+        }
+        MxPlayerLauncher.launch(this, uri, title, subtitleUri, subtitleName,
+                local, local ? null : videoUrl);
+    }
+
+    private void saveProgress() {
+        if (player == null || !started || mediaKey.isEmpty()) return;
+        try {
+            PlayerProgressStore.save(this, mediaKey,
+                    player.getCurrentPosition(), player.getDuration());
+        } catch (Exception ignored) {
+            /* best-effort */
+        }
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        hideSystemBars();
+        if (player != null && wasPlaying) player.play();
+    }
+
+    @Override
+    protected void onPause() {
+        saveProgress();
+        if (player != null) {
+            wasPlaying = player.getPlayWhenReady();
+            player.pause();
+        }
+        super.onPause();
+    }
+
+    @Override
+    protected void onDestroy() {
+        handler.removeCallbacksAndMessages(null);
+        saveProgress();
+        subtitleExecutor.shutdownNow();
+        if (player != null) {
+            player.release();
+            player = null;
+        }
+        super.onDestroy();
+    }
+}

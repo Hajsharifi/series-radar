@@ -1,8 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- The app talks to the data API over HTTPS only. Cleartext is disabled for
-     every host; older installed versions keep their own manifest. -->
+<!-- The data API and the remote web UI are HTTPS-only by construction (the
+     URLs are hardcoded https and the WebView forbids mixed content).
+     Cleartext is permitted for one reason: CCloud direct video files live
+     on plain-http Iranian hosts, and the internal player + offline
+     downloads fetch exactly the file the user tapped. Without this,
+     Android would block those user-initiated http video requests. -->
 <network-security-config>
-    <base-config cleartextTrafficPermitted="false">
+    <base-config cleartextTrafficPermitted="true">
         <trust-anchors>
             <certificates src="system" />
         </trust-anchors>

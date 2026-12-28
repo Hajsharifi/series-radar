@@ -41,6 +41,8 @@ interface AndroidReminderBridge {
   cancelDownload?(id: string): boolean;
   deleteDownload?(id: string): boolean;
   playDownload?(id: string): boolean;
+  playInternal?(payloadJson: string): boolean;
+  internalPlaybackProgress?(): string;
   downloadAndInstall?(url: string, version: string): void;
   saveCalendarFile?(filename: string, content: string): boolean;
   saveBackupFile?(filename: string, content: string): boolean;
@@ -186,6 +188,84 @@ export function playDirectVideo(
     }
   }
   window.open(url, "_blank", "noopener");
+}
+
+export interface InternalPlayRequest {
+  /** Streamed CCloud file (http/https). Omit when downloadId is set. */
+  url?: string;
+  title: string;
+  subtitle?: PlaySubtitle | null;
+  /** Resume key, e.g. "tv:123:s1e2" / "movie:456" / "download:<id>". */
+  mediaKey: string;
+  /** Downloaded offline file id; the shell resolves the local path itself. */
+  downloadId?: string;
+}
+
+/** True only when the installed shell really has the internal player. */
+export function hasInternalPlayer(): boolean {
+  return isNativeApp() && typeof window.AndroidReminders?.playInternal === "function";
+}
+
+/**
+ * «پخش داخلی»: plays in the app's own Media3 player with the Persian
+ * subtitle attached and resume. False on the web, on an older shell, or
+ * when the shell rejects the request — callers then fall back to MX Player
+ * so a tap never silently does nothing.
+ */
+export function playInternalVideo(request: InternalPlayRequest): boolean {
+  if (!hasInternalPlayer()) return false;
+  if (!request.downloadId && !request.url) return false;
+  try {
+    return window.AndroidReminders?.playInternal?.(JSON.stringify({
+      url: request.url ?? "",
+      title: request.title,
+      subtitleUrl: request.subtitle?.url ?? "",
+      subtitleName: request.subtitle?.name ?? "فارسی",
+      mediaKey: request.mediaKey,
+      downloadId: request.downloadId ?? "",
+    })) === true;
+  } catch {
+    return false;
+  }
+}
+
+export interface InternalProgressEntry {
+  mediaKey: string;
+  positionMs: number;
+  durationMs: number;
+  updatedAt: number;
+}
+
+/**
+ * Resume points recorded by the internal player. Empty on the web / older
+ * shell / malformed output. The web layer folds these into «ادامه تماشا»
+ * (see syncInternalProgress in play-history).
+ */
+export function getInternalPlaybackProgress(): InternalProgressEntry[] {
+  if (!isNativeApp()) return [];
+  try {
+    const raw = window.AndroidReminders?.internalPlaybackProgress?.();
+    if (!raw) return [];
+    const value = JSON.parse(raw) as unknown;
+    if (!Array.isArray(value)) return [];
+    const entries: InternalProgressEntry[] = [];
+    for (const item of value) {
+      if (!item || typeof item !== "object") continue;
+      const record = item as Record<string, unknown>;
+      const mediaKey = typeof record.mediaKey === "string" ? record.mediaKey : "";
+      const positionMs = Number(record.positionMs);
+      if (!mediaKey || !Number.isFinite(positionMs) || positionMs <= 0) continue;
+      entries.push({
+        mediaKey,
+        positionMs,
+        durationMs: Math.max(0, Number(record.durationMs) || 0),
+        updatedAt: Math.max(0, Number(record.updatedAt) || 0),
+      });
+    }
+    return entries;
+  } catch {
+    return [];
+  }
 }
 
 /** Opens the Android share sheet (ACTION_SEND chooser). False on web or on

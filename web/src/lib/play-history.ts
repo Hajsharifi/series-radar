@@ -1,13 +1,14 @@
 /**
  * Play history — the honest basis of «ادامه تماشا» (continue watching).
  *
- * Playback happens in MX Player, an external app whose position we cannot
- * read back. So this store records only explicit signals the app itself
- * sees: the user pressed play on a direct file, opened a torrent source,
- * or played a downloaded file offline. From the last-played episode the UI
- * offers the *next* aired episode; it never claims a playback position,
- * a percentage watched, or that the episode was finished. Marking watched
- * stays the user's own action and lives in episode-tracking.
+ * Playback in MX Player (external app) has no readable position, so for
+ * that path this store records only explicit signals the app itself sees:
+ * the user pressed play on a direct file, opened a torrent source, or
+ * played a downloaded file offline, and the UI offers the *next* aired
+ * episode. The internal player is different: it reports its real position
+ * back through the bridge, stored here as positionMs/durationMs so the
+ * card can honestly say «ادامه از ۲۳:۴۵». Marking watched stays the user's
+ * own action and lives in episode-tracking.
  *
  * One entry per series (the latest play wins) and per movie. Removing a
  * card dismisses it until the title is played again — history is kept, so
@@ -16,7 +17,7 @@
 
 import { STORAGE_KEYS } from "./storage-keys";
 
-export type PlayVia = "stream" | "download" | "torrent";
+export type PlayVia = "stream" | "download" | "torrent" | "internal";
 
 export interface PlayedEpisode {
   showId: number;
@@ -28,6 +29,9 @@ export interface PlayedEpisode {
   episode: number;
   playedAt: string;
   via: PlayVia;
+  /** Internal-player resume point (real position, unlike MX Player). */
+  positionMs?: number;
+  durationMs?: number;
 }
 
 export interface PlayedMovie {
@@ -38,6 +42,9 @@ export interface PlayedMovie {
   posterOriginal?: string | null;
   playedAt: string;
   via: PlayVia;
+  /** Internal-player resume point (real position, unlike MX Player). */
+  positionMs?: number;
+  durationMs?: number;
 }
 
 export interface PlayHistory {
@@ -91,8 +98,19 @@ function validEpisode(value: unknown): PlayedEpisode | null {
     season,
     episode,
     playedAt,
-    via: value.via === "download" || value.via === "torrent" ? value.via : "stream",
+    via:
+      value.via === "download" || value.via === "torrent" || value.via === "internal"
+        ? value.via
+        : "stream",
+    positionMs: validPosition(value.positionMs),
+    durationMs: validPosition(value.durationMs),
   };
+}
+
+function validPosition(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isFinite(value) && value > 0
+    ? value
+    : undefined;
 }
 
 function validMovie(value: unknown): PlayedMovie | null {
@@ -112,7 +130,12 @@ function validMovie(value: unknown): PlayedMovie | null {
     posterPath: typeof value.posterPath === "string" ? value.posterPath : null,
     posterOriginal: typeof value.posterOriginal === "string" ? value.posterOriginal : null,
     playedAt,
-    via: value.via === "download" || value.via === "torrent" ? value.via : "stream",
+    via:
+      value.via === "download" || value.via === "torrent" || value.via === "internal"
+        ? value.via
+        : "stream",
+    positionMs: validPosition(value.positionMs),
+    durationMs: validPosition(value.durationMs),
   };
 }
 
@@ -252,4 +275,71 @@ export function resetPlayHistory(): void {
   if (typeof window !== "undefined") {
     window.dispatchEvent(new Event(PLAY_HISTORY_EVENT));
   }
+}
+
+/** Resume key the internal player stores positions under. */
+export function episodeMediaKey(showId: number, season: number, episode: number): string {
+  return `tv:${showId}:s${season}e${episode}`;
+}
+
+export function movieMediaKey(movieId: number): string {
+  return `movie:${movieId}`;
+}
+
+export interface InternalProgressLike {
+  mediaKey: string;
+  positionMs: number;
+  durationMs: number;
+  updatedAt: number;
+}
+
+/**
+ * Folds internal-player resume points (read from the Android shell) into
+ * play history. The native store is authoritative for positions: a title
+ * whose position disappeared there (finished, or pruned) loses its stored
+ * position here too, so «ادامه تماشا» never promises a stale resume point.
+ * Returns true when anything changed.
+ */
+export function syncInternalProgress(entries: InternalProgressLike[]): boolean {
+  const byKey = new Map(entries.map((entry) => [entry.mediaKey, entry]));
+  const history = loadPlayHistory();
+  let changed = false;
+  const apply = (
+    entry: PlayedEpisode | PlayedMovie,
+    mediaKey: string,
+  ): void => {
+    const progress = byKey.get(mediaKey);
+    const positionMs = progress && progress.positionMs > 10_000
+      ? progress.positionMs
+      : undefined;
+    const durationMs = positionMs && progress && progress.durationMs > 0
+      ? progress.durationMs
+      : undefined;
+    if (entry.positionMs !== positionMs || entry.durationMs !== durationMs) {
+      entry.positionMs = positionMs;
+      entry.durationMs = durationMs;
+      changed = true;
+    }
+  };
+  for (const entry of Object.values(history.episodes)) {
+    apply(entry, episodeMediaKey(entry.showId, entry.season, entry.episode));
+  }
+  for (const entry of Object.values(history.movies)) {
+    apply(entry, movieMediaKey(entry.movieId));
+  }
+  if (changed) savePlayHistory(history);
+  return changed;
+}
+
+/** «۲۳:۴۵» clock label for a resume point (Persian digits). */
+export function formatPositionFa(positionMs: number): string {
+  const totalSeconds = Math.max(0, Math.floor(positionMs / 1000));
+  const seconds = totalSeconds % 60;
+  const minutes = Math.floor(totalSeconds / 60) % 60;
+  const hours = Math.floor(totalSeconds / 3600);
+  const pad = (value: number) => String(value).padStart(2, "0");
+  const text = hours > 0
+    ? `${hours}:${pad(minutes)}:${pad(seconds)}`
+    : `${pad(minutes)}:${pad(seconds)}`;
+  return text.replace(/\d/g, (digit) => "۰۱۲۳۴۵۶۷۸۹"[Number(digit)]);
 }

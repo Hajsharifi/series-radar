@@ -461,11 +461,8 @@ public class MainActivity extends Activity {
         }
     }
 
-    // MX Player editions: free first, then Pro (Arash's phone player).
-    private static final String[] MX_PLAYER_PACKAGES = {
-            "com.mxtech.videoplayer.ad",
-            "com.mxtech.videoplayer.pro",
-    };
+    // MX Player editions live in MxPlayerLauncher (shared with the internal
+    // player's one-tap fallback).
 
     /** Only plain http(s) URLs with a host may reach an external player. */
     static boolean isHttpVideoUrl(String url) {
@@ -504,12 +501,7 @@ public class MainActivity extends Activity {
     }
 
     private boolean isPackageInstalled(String packageName) {
-        try {
-            getPackageManager().getPackageInfo(packageName, 0);
-            return true;
-        } catch (PackageManager.NameNotFoundException ignored) {
-            return false;
-        }
+        return MxPlayerLauncher.isPackageInstalled(this, packageName);
     }
 
     /**
@@ -519,33 +511,12 @@ public class MainActivity extends Activity {
      * builds), which silently dropped MX Player from the chooser.
      */
     static Intent genericVideoIntent(Uri uri) {
-        Intent intent = new Intent(Intent.ACTION_VIEW);
-        intent.setDataAndType(uri, "video/*");
-        intent.addCategory(Intent.CATEGORY_DEFAULT);
-        intent.addCategory(Intent.CATEGORY_BROWSABLE);
-        return intent;
+        return MxPlayerLauncher.genericVideoIntent(uri);
     }
 
     /** Distinct packages that can open an http(s) video link on this phone. */
     private java.util.Set<String> videoPlayerPackages() {
-        java.util.Set<String> packages = new java.util.LinkedHashSet<>();
-        // CCloud direct URLs are mostly plain http, so probe both schemes:
-        // a player may register for one and not the other.
-        for (String scheme : new String[] {"https", "http"}) {
-            try {
-                Intent probe = genericVideoIntent(
-                        Uri.parse(scheme + "://example.invalid/video.mkv"));
-                for (ResolveInfo info : getPackageManager().queryIntentActivities(
-                        probe, PackageManager.MATCH_DEFAULT_ONLY)) {
-                    if (info.activityInfo != null && info.activityInfo.packageName != null) {
-                        packages.add(info.activityInfo.packageName);
-                    }
-                }
-            } catch (Exception ignored) {
-                /* diagnostics must never break playback */
-            }
-        }
-        return packages;
+        return MxPlayerLauncher.videoPlayerPackages(this);
     }
 
     /**
@@ -555,13 +526,7 @@ public class MainActivity extends Activity {
      * and .pro; beta/regional builds reuse them.
      */
     private java.util.List<String> detectedMxPackages(java.util.Set<String> players) {
-        java.util.List<String> found = new java.util.ArrayList<>();
-        for (String packageName : MX_PLAYER_PACKAGES) {
-            if (isPackageInstalled(packageName) || players.contains(packageName)) {
-                found.add(packageName);
-            }
-        }
-        return found;
+        return MxPlayerLauncher.detectedMxPackages(this, players);
     }
 
     private static final String KEY_LAST_PLAY_PATH = "last_play_path";
@@ -639,12 +604,7 @@ public class MainActivity extends Activity {
      * extras are ignored by other players.
      */
     private static void attachSubtitle(Intent intent, Uri subtitleUri, String subtitleName) {
-        if (subtitleUri == null) return;
-        String name = sanitizeSubtitleName(subtitleName);
-        intent.putExtra("subs", new Uri[] {subtitleUri});
-        intent.putExtra("subs.name", new String[] {name});
-        intent.putExtra("subs.filename", new String[] {subtitleFileName(name)});
-        intent.putExtra("subtitles_location", subtitleUri.toString());
+        MxPlayerLauncher.attachSubtitle(intent, subtitleUri, subtitleName);
     }
 
     /**
@@ -680,105 +640,77 @@ public class MainActivity extends Activity {
      */
     private void playUri(Uri uri, String title, Uri subtitleUri,
                          String subtitleName, boolean localFile, String fallbackUrl) {
-        boolean subtitleAttached = subtitleUri != null;
-        String cleanTitle = title == null ? ""
-                : title.replaceAll("[\\p{Cntrl}]", " ").trim();
-        if (cleanTitle.length() > 200) cleanTitle = cleanTitle.substring(0, 200);
-
-        java.util.List<String> mxPackages = detectedMxPackages(videoPlayerPackages());
-        String lastError = "";
-        for (String packageName : mxPackages) {
-            // 1) Documented MX Player API: explicit ActivityScreen component.
-            //    video/* MIME here too: the extension-derived type over
-            //    http is what MX Player's filters refused on-device.
-            try {
-                Intent intent = new Intent(Intent.ACTION_VIEW);
-                intent.setDataAndType(uri, "video/*");
-                intent.setComponent(new ComponentName(
-                        packageName, packageName + ".ActivityScreen"));
-                if (!cleanTitle.isEmpty()) intent.putExtra("title", cleanTitle);
-                attachSubtitle(intent, subtitleUri, subtitleName);
-                grantLocalRead(packageName, uri, subtitleUri, localFile);
-                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK
-                        | Intent.FLAG_GRANT_READ_URI_PERMISSION);
-                startActivity(intent);
-                recordPlayAttempt("explicit:" + packageName, lastError, subtitleAttached);
-                return;
-            } catch (Exception e) {
-                /* component renamed/refused: try the package intent below */
-                lastError = "explicit " + e.getClass().getSimpleName();
-            }
-            // 2) Package-targeted generic intent (video/*, not x-matroska).
-            try {
-                Intent intent = localFile ? localVideoIntent(uri) : genericVideoIntent(uri);
-                intent.setPackage(packageName);
-                if (!cleanTitle.isEmpty()) intent.putExtra("title", cleanTitle);
-                attachSubtitle(intent, subtitleUri, subtitleName);
-                grantLocalRead(packageName, uri, subtitleUri, localFile);
-                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK
-                        | Intent.FLAG_GRANT_READ_URI_PERMISSION);
-                startActivity(intent);
-                recordPlayAttempt("package:" + packageName, lastError, subtitleAttached);
-                return;
-            } catch (Exception e) {
-                /* MX Player present but refused: try the other edition/fallback */
-                lastError = "package " + e.getClass().getSimpleName();
-            }
-        }
-
-        if (mxPackages.isEmpty()) {
-            Toast.makeText(this,
-                    "MX Player روی گوشی پیدا نشد؛ پخش‌کننده را انتخاب کنید",
-                    Toast.LENGTH_LONG).show();
-        }
-        try {
-            Intent intent = localFile ? localVideoIntent(uri) : genericVideoIntent(uri);
-            if (!cleanTitle.isEmpty()) intent.putExtra("title", cleanTitle);
-            attachSubtitle(intent, subtitleUri, subtitleName);
-            if (localFile) {
-                // ClipData carries the grant to whichever player is chosen,
-                // for the subtitle URI as well as the video itself.
-                android.content.ClipData clip =
-                        android.content.ClipData.newRawUri("video", uri);
-                if (subtitleUri != null) {
-                    clip.addItem(new android.content.ClipData.Item(subtitleUri));
-                }
-                intent.setClipData(clip);
-            }
-            intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-            Intent chooser = Intent.createChooser(intent, "پخش با…");
-            chooser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-            startActivity(chooser);
-            recordPlayAttempt(mxPackages.isEmpty() ? "chooser-no-mx" : "chooser",
-                    lastError, subtitleAttached);
-        } catch (Exception e) {
-            recordPlayAttempt("browser", (lastError + " chooser "
-                    + e.getClass().getSimpleName()).trim(), subtitleAttached);
-            if (fallbackUrl != null) openExternalLink(fallbackUrl);
-        }
+        MxPlayerLauncher.Result result = MxPlayerLauncher.launch(
+                this, uri, title, subtitleUri, subtitleName, localFile, fallbackUrl);
+        recordPlayAttempt(result.path, result.error, subtitleUri != null);
     }
 
 
     /** Generic intent for a downloaded file (content://, no BROWSABLE). */
     private Intent localVideoIntent(Uri uri) {
-        Intent intent = new Intent(Intent.ACTION_VIEW);
-        intent.setDataAndType(uri, "video/*");
-        intent.addCategory(Intent.CATEGORY_DEFAULT);
-        return intent;
+        return MxPlayerLauncher.localVideoIntent(uri);
     }
 
-    /** MX Player needs an explicit read grant for content:// extras. */
-    private void grantLocalRead(String packageName, Uri uri,
-                                Uri subtitleUri, boolean localFile) {
-        if (!localFile) return;
+    /**
+     * «پخش داخلی»: opens PlayerActivity (Media3 ExoPlayer) for a streamed
+     * CCloud file or a downloaded offline file, with the Persian subtitle
+     * attached. Payload (JSON from the web UI):
+     * {url, title, subtitleUrl, subtitleName, mediaKey, downloadId}.
+     * Validation: streamed files must be plain http(s) with a host and no
+     * credentials; downloaded files are resolved from DownloadStore by id,
+     * so the web layer can never point the player at an arbitrary path.
+     * Returns false when the request is invalid or the file is gone, so the
+     * web UI can fall back to MX Player.
+     */
+    private boolean playInternal(String payloadJson) {
         try {
-            grantUriPermission(packageName, uri, Intent.FLAG_GRANT_READ_URI_PERMISSION);
-            if (subtitleUri != null) {
-                grantUriPermission(packageName, subtitleUri,
-                        Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            JSONObject payload = new JSONObject(payloadJson == null ? "{}" : payloadJson);
+            String title = payload.optString("title", "");
+            String mediaKey = PlayerLogic.sanitizeMediaKey(payload.optString("mediaKey", ""));
+            String downloadId = payload.optString("downloadId", "").trim();
+
+            Intent intent = new Intent(this, PlayerActivity.class);
+            if (!downloadId.isEmpty()) {
+                JSONObject item = DownloadStore.find(getApplicationContext(), downloadId);
+                if (item == null) return false;
+                File video = DownloadStore.videoFile(getApplicationContext(), item);
+                if (!video.exists() || video.length() == 0) {
+                    runOnUiThread(() -> Toast.makeText(this,
+                            "فایل دانلودشده روی گوشی پیدا نشد", Toast.LENGTH_LONG).show());
+                    return false;
+                }
+                intent.putExtra(PlayerActivity.EXTRA_LOCAL_PATH, video.getAbsolutePath());
+                File subtitle = DownloadStore.subtitleFile(getApplicationContext(), item);
+                if (subtitle != null && subtitle.exists() && subtitle.length() > 0) {
+                    intent.putExtra(PlayerActivity.EXTRA_SUBTITLE_LOCAL_PATH,
+                            subtitle.getAbsolutePath());
+                }
+                if (title.isEmpty()) title = item.optString("title", "");
+                if (mediaKey.isEmpty()) mediaKey = "download:" + downloadId;
+                intent.putExtra(PlayerActivity.EXTRA_SUBTITLE_NAME,
+                        item.optString("subtitleName", "فارسی"));
+            } else {
+                String url = payload.optString("url", "").trim();
+                if (!isHttpVideoUrl(url)) return false;
+                intent.putExtra(PlayerActivity.EXTRA_URL, url);
+                String subtitleUrl = payload.optString("subtitleUrl", "").trim();
+                if (isHttpVideoUrl(subtitleUrl)) {
+                    intent.putExtra(PlayerActivity.EXTRA_SUBTITLE_URL, subtitleUrl);
+                }
+                intent.putExtra(PlayerActivity.EXTRA_SUBTITLE_NAME,
+                        payload.optString("subtitleName", "فارسی"));
             }
+            intent.putExtra(PlayerActivity.EXTRA_TITLE, title);
+            intent.putExtra(PlayerActivity.EXTRA_MEDIA_KEY, mediaKey);
+            runOnUiThread(() -> {
+                recordPlayAttempt("internal", "",
+                        intent.hasExtra(PlayerActivity.EXTRA_SUBTITLE_URL)
+                                || intent.hasExtra(PlayerActivity.EXTRA_SUBTITLE_LOCAL_PATH));
+                startActivity(intent);
+            });
+            return true;
         } catch (Exception ignored) {
-            /* the intent grant flag may still carry the video itself */
+            return false;
         }
     }
 
@@ -980,6 +912,12 @@ public class MainActivity extends Activity {
     protected void onResume() {
         super.onResume();
         resumePendingUpdate();
+        // Returning from the internal player (or anywhere): let the web UI
+        // fold the native resume points into «ادامه تماشا» right away.
+        if (webView != null && pageLoaded) {
+            webView.evaluateJavascript(
+                    "window.dispatchEvent(new Event('sr-internal-progress'));", null);
+        }
     }
 
     @Override
@@ -1174,6 +1112,18 @@ public class MainActivity extends Activity {
         @JavascriptInterface
         public boolean playDownload(String id) {
             return MainActivity.this.playDownload(id);
+        }
+
+        /** Internal Media3 player; false = invalid request, web falls back. */
+        @JavascriptInterface
+        public boolean playInternal(String payloadJson) {
+            return MainActivity.this.playInternal(payloadJson);
+        }
+
+        /** Resume points from the internal player, for «ادامه تماشا». */
+        @JavascriptInterface
+        public String internalPlaybackProgress() {
+            return PlayerProgressStore.listJson(getApplicationContext());
         }
 
         @JavascriptInterface

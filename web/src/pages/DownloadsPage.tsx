@@ -10,7 +10,7 @@ import {
   Trash2,
 } from "lucide-react";
 import { toPersianDigits } from "../lib/date";
-import { isNativeApp } from "../lib/native";
+import { hasInternalPlayer, isNativeApp, playInternalVideo } from "../lib/native";
 import {
   deleteOfflineDownload,
   downloadStatusLabel,
@@ -24,7 +24,13 @@ import {
   type OfflineDownloadsList,
 } from "../lib/offline-downloads";
 import { EmptyState } from "../components/StateViews";
-import { recordEpisodePlay, recordMoviePlay } from "../lib/play-history";
+import {
+  episodeMediaKey,
+  movieMediaKey,
+  recordEpisodePlay,
+  recordMoviePlay,
+  type PlayVia,
+} from "../lib/play-history";
 
 /**
  * «دانلودها»: CCloud files downloaded onto the phone for offline playback.
@@ -33,7 +39,7 @@ import { recordEpisodePlay, recordMoviePlay } from "../lib/play-history";
  * does not stop them.
  */
 /** Offline playback counts for «ادامه تماشا» exactly like a streamed play. */
-function recordOfflinePlay(item: OfflineDownload): void {
+function recordOfflinePlay(item: OfflineDownload, via: PlayVia = "download"): void {
   // Download titles carry an "SxxExx" suffix for episodes; the card title
   // is refreshed from the calendar batch, so this is only a fallback.
   const title = item.title.replace(/\s+S\d{2}E\d{2}$/, "");
@@ -43,10 +49,10 @@ function recordOfflinePlay(item: OfflineDownload): void {
       title,
       season: item.season,
       episode: item.episode,
-      via: "download",
+      via,
     });
   } else if (item.type === "movie" && item.tmdbId > 0) {
-    recordMoviePlay({ movieId: item.tmdbId, title, via: "download" });
+    recordMoviePlay({ movieId: item.tmdbId, title, via });
   }
 }
 
@@ -116,8 +122,9 @@ export function DownloadsPage() {
 
       <p className="text-caption leading-relaxed text-muted">
         فایل‌های دانلودشده روی خود گوشی می‌مانند و بدون اینترنت (حتی در حالت
-        پرواز) با MX Player پخش می‌شوند؛ زیرنویس فارسی دانلودشده هم خودکار
-        همراهشان می‌آید. دانلود در پس‌زمینه ادامه دارد و با بستن اپ قطع نمی‌شود.
+        پرواز) پخش می‌شوند؛ «پخش داخلی» داخل خود اپ با زیرنویس فارسی و ادامهٔ
+        پخش است و MX Player هم به‌عنوان جایگزین کنارش هست. دانلود در پس‌زمینه
+        ادامه دارد و با بستن اپ قطع نمی‌شود.
       </p>
 
       {items.length === 0 ? (
@@ -259,7 +266,42 @@ function DownloadRow({
       )}
 
       <div className="mt-3 flex flex-wrap items-center gap-2">
-        {item.status === "completed" && (
+        {item.status === "completed" && hasInternalPlayer() && (
+          <>
+            <button
+              type="button"
+              onClick={() => {
+                recordOfflinePlay(item, "internal");
+                const started = playInternalVideo({
+                  title: item.title,
+                  mediaKey:
+                    item.type === "tv" && item.tmdbId > 0 && item.season > 0
+                      ? episodeMediaKey(item.tmdbId, item.season, item.episode)
+                      : item.type === "movie" && item.tmdbId > 0
+                        ? movieMediaKey(item.tmdbId)
+                        : `download:${item.id}`,
+                  downloadId: item.id,
+                });
+                if (!started) playOfflineDownload(item.id);
+              }}
+              className="flex items-center gap-1.5 rounded-xl bg-emerald-400/15 px-3.5 py-2 text-caption font-semibold text-emerald-200"
+            >
+              <Play className="h-4 w-4" fill="currentColor" strokeWidth={0} />
+              پخش داخلی
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                recordOfflinePlay(item);
+                playOfflineDownload(item.id);
+              }}
+              className="flex items-center gap-1.5 rounded-xl bg-white/8 px-3.5 py-2 text-caption font-semibold text-ink-100"
+            >
+              پخش با MX Player
+            </button>
+          </>
+        )}
+        {item.status === "completed" && !hasInternalPlayer() && (
           <button
             type="button"
             onClick={() => {

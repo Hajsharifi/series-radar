@@ -10,8 +10,8 @@ android {
         applicationId = "com.serieradar.app"
         minSdk = 24
         targetSdk = 34
-        versionCode = 90
-        versionName = "1.26.0"
+        versionCode = 91
+        versionName = "1.27.0"
     }
 
     signingConfigs {
@@ -92,6 +92,11 @@ dependencies {
     implementation("androidx.work:work-runtime:2.9.1")
     implementation("androidx.appcompat:appcompat:1.7.0")
     implementation("androidx.webkit:webkit:1.11.0")
+    // Internal player (v1.27.0): Media3 ExoPlayer + UI + HLS. 1.4.1 is the
+    // newest line that still targets compileSdk 34 without warnings-as-errors.
+    implementation("androidx.media3:media3-exoplayer:1.4.1")
+    implementation("androidx.media3:media3-exoplayer-hls:1.4.1")
+    implementation("androidx.media3:media3-ui:1.4.1")
     testImplementation("junit:junit:4.13.2")
 }
 

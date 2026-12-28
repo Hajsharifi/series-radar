@@ -18,6 +18,7 @@ import { jalaliFromDay, toPersianDigits } from "../lib/date";
 import {
   dismissContinueCard,
   episodePlayKey,
+  formatPositionFa,
   loadPlayHistory,
   moviePlayKey,
   subscribePlayHistory,
@@ -32,8 +33,9 @@ import type { Show } from "../types";
 /**
  * «ادامه تماشا»: built only from explicit play signals recorded by the app
  * (direct play, torrent open, offline play). MX Player's position cannot be
- * read back, so the card offers the next aired episode after the last one
- * played — never a fake resume point or watched percentage.
+ * read back, so for that path the card offers the next aired episode after
+ * the last one played. The internal player reports its real position, so
+ * its cards honestly show «ادامه از ۲۳:۴۵» with a progress bar.
  */
 export function ContinueWatching() {
   const [history, setHistory] = useState(() => loadPlayHistory());
@@ -87,7 +89,7 @@ function ContinueWatchingRow({
       <SectionHeader
         className="mb-3"
         title="ادامه تماشا"
-        description="بر اساس آخرین قسمتی که از داخل اپ پخش کردی؛ موقعیت پخش داخل MX Player خوانده نمی‌شود"
+        description="بر اساس آخرین قسمتی که از داخل اپ پخش کردی؛ پخش داخلی موقعیت دقیق را نگه می‌دارد، MX Player نه"
       />
       <div className="space-y-2">
         {episodes.map((entry) => (
@@ -181,6 +183,25 @@ function EpisodeCard({
               {episodeCode(entry.season, entry.episode)}
             </span>
           </p>
+          {entry.positionMs ? (
+            <p className="mt-0.5 text-caption font-medium text-emerald-300">
+              ادامه از {formatPositionFa(entry.positionMs)}
+              {entry.durationMs
+                ? ` از ${formatPositionFa(entry.durationMs)}`
+                : ""}{" "}
+              (پخش داخلی)
+            </p>
+          ) : null}
+          {entry.positionMs && entry.durationMs ? (
+            <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-white/10">
+              <div
+                className="h-full rounded-full bg-emerald-400 transition-all"
+                style={{
+                  width: `${Math.min(100, Math.round((entry.positionMs / entry.durationMs) * 100))}%`,
+                }}
+              />
+            </div>
+          ) : null}
           {loading && !show ? (
             <p className="mt-0.5 text-caption text-muted">در حال بررسی قسمت بعد…</p>
           ) : next ? (
@@ -219,6 +240,15 @@ function EpisodeCard({
             </div>
           )}
           <div className="mt-2 flex flex-wrap items-center gap-2">
+            {entry.positionMs ? (
+              <Link
+                to={`/tv/${entry.showId}?season=${entry.season}&episode=${entry.episode}&sources=1`}
+                className="sr-no-tap flex items-center gap-1.5 rounded-xl bg-emerald-400/15 px-3 py-1.5 text-caption font-semibold text-emerald-200"
+              >
+                <Play className="h-3.5 w-3.5" fill="currentColor" strokeWidth={0} />
+                ادامهٔ همین قسمت
+              </Link>
+            ) : null}
             {next ? (
               <Link
                 to={`/tv/${entry.showId}?season=${next.season}&episode=${next.number}&sources=1`}
@@ -280,14 +310,28 @@ function MovieCardRow({ entry }: { entry: PlayedMovie }) {
           <p className="line-clamp-1 text-sm font-semibold text-white" dir="auto">
             {entry.title}
           </p>
-          <p className="mt-0.5 text-caption text-ink-300">فیلم · اخیراً پخش شده</p>
+          <p className="mt-0.5 text-caption text-ink-300">
+            {entry.positionMs
+              ? `فیلم · ادامه از ${formatPositionFa(entry.positionMs)} (پخش داخلی)`
+              : "فیلم · اخیراً پخش شده"}
+          </p>
+          {entry.positionMs && entry.durationMs ? (
+            <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-white/10">
+              <div
+                className="h-full rounded-full bg-emerald-400 transition-all"
+                style={{
+                  width: `${Math.min(100, Math.round((entry.positionMs / entry.durationMs) * 100))}%`,
+                }}
+              />
+            </div>
+          ) : null}
           <div className="mt-2">
             <Link
               to={`/movie/${entry.movieId}?sources=1`}
               className="sr-no-tap inline-flex items-center gap-1.5 rounded-xl bg-sky-400/15 px-3 py-1.5 text-caption font-semibold text-sky-200"
             >
               <Play className="h-3.5 w-3.5" fill="currentColor" strokeWidth={0} />
-              پخش دوباره
+              {entry.positionMs ? "ادامهٔ پخش" : "پخش دوباره"}
             </Link>
           </div>
         </div>

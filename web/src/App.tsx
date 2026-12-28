@@ -12,6 +12,8 @@ import TmdbSeriesPage from "./pages/TmdbSeriesPage";
 import { initTheme } from "./lib/theme";
 import { useEffect } from "react";
 import { migrateFavoritesToTmdb } from "./lib/favorite-migration";
+import { getInternalPlaybackProgress, hasInternalPlayer } from "./lib/native";
+import { syncInternalProgress } from "./lib/play-history";
 
 initTheme();
 
@@ -37,6 +39,21 @@ function RedirectToTv() {
 export default function App() {
   useEffect(() => {
     void migrateFavoritesToTmdb();
+  }, []);
+  // Fold internal-player resume points into «ادامه تماشا»: on boot, when the
+  // Android shell signals a return from PlayerActivity, and whenever the
+  // app becomes visible again. Older shells/web have no positions to sync.
+  useEffect(() => {
+    const sync = () => {
+      if (hasInternalPlayer()) syncInternalProgress(getInternalPlaybackProgress());
+    };
+    sync();
+    window.addEventListener("sr-internal-progress", sync);
+    document.addEventListener("visibilitychange", sync);
+    return () => {
+      window.removeEventListener("sr-internal-progress", sync);
+      document.removeEventListener("visibilitychange", sync);
+    };
   }, []);
   return (
     <QueryClientProvider client={queryClient}>

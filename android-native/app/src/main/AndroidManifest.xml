@@ -68,6 +68,15 @@
                 android:resource="@xml/shortcuts" />
         </activity>
 
+        <!-- Internal player: landscape fullscreen, not exported (only the
+             bridge may open it, with validated URLs / download ids). -->
+        <activity
+            android:name=".PlayerActivity"
+            android:exported="false"
+            android:configChanges="orientation|screenSize|keyboardHidden|screenLayout|smallestScreenSize"
+            android:screenOrientation="sensorLandscape"
+            android:theme="@style/Theme.SeriesRadar" />
+
         <service
             android:name=".VideoDownloadService"
             android:exported="false"
