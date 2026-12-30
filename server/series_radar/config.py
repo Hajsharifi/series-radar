@@ -14,6 +14,10 @@ def _product_version() -> str:
 
 
 PORT = int(os.environ.get("SERIES_RADAR_PORT", "8090"))
+# Bind localhost by default (v1.28.0): nginx on :8443 is the only public
+# entry point and proxies to 127.0.0.1:8090. Set SERIES_RADAR_HOST=0.0.0.0
+# only for local development on a trusted network.
+HOST = os.environ.get("SERIES_RADAR_HOST", "127.0.0.1")
 # Public origin the app/site already reach; used for absolute proxied
 # poster URLs so already-installed apps benefit without an update.
 PUBLIC_API_BASE = os.environ.get(

@@ -31,7 +31,7 @@ from .catalog import (
     search_multi,
     upcoming,
 )
-from .config import PORT, TMDB, TMDB_HEADERS, TMDB_TOKEN, UA
+from .config import HOST, PORT, TMDB, TMDB_HEADERS, TMDB_TOKEN, UA
 from .config import ALLOWED_ORIGINS, METRICS_TOKEN, VERSION
 from .discover import discover, parse_discover_params
 from .downloads import MAX_KEYS, film2media_bases, match_downloads
@@ -514,8 +514,8 @@ def main():
         print("Site showcase warmer started", flush=True)
     except Exception as exc:
         print("Site showcase warmer failed to start: %s" % exc, flush=True)
-    server = ThreadingHTTPServer(("0.0.0.0", PORT), Handler)
-    print("Series Radar API on :%d" % PORT, flush=True)
+    server = ThreadingHTTPServer((HOST, PORT), Handler)
+    print("Series Radar API on %s:%d" % (HOST, PORT), flush=True)
     server.serve_forever()
 
 

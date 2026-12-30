@@ -47,6 +47,8 @@ export const STORAGE_KEYS = {
   settings: "sr:settings:v1",
   amoled: "sr:amoled:v1",
   errorLog: "sr:error-log:v1",
+  /** Ticked items of the on-phone internal-player test checklist. */
+  playerChecklist: "sr:player-checklist:v1",
 
   // --- cache: re-fetchable responses, safe to drop --------------------------
   schedule: "sr:schedule:v3",
@@ -94,6 +96,7 @@ export const PREFERENCE_KEYS: readonly string[] = [
   STORAGE_KEYS.settings,
   STORAGE_KEYS.amoled,
   STORAGE_KEYS.searchFilters,
+  STORAGE_KEYS.playerChecklist,
 ];
 
 /** Cached responses and per-URL prefixes. Dropping them only costs a refetch. */

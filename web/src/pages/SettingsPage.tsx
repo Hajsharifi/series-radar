@@ -34,6 +34,8 @@ import {
 } from "../lib/data-reset";
 import { STORAGE_KEYS } from "../lib/storage-keys";
 import { TasteProfileCard } from "../components/TasteProfileCard";
+import { PlayerChecklistCard } from "../components/PlayerChecklistCard";
+import { SigningMigrationCard } from "../components/SigningMigrationCard";
 
 declare const __APP_VERSION__: string;
 
@@ -503,6 +505,10 @@ export function SettingsPage() {
           </label>
         </div>
       </section>
+
+      <PlayerChecklistCard />
+
+      <SigningMigrationCard />
 
       <section className="rounded-card border border-edge/10 bg-panel/70 p-4">
         <h2 className="mb-2 text-sm font-bold text-white">درباره</h2>

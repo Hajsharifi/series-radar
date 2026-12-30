@@ -24,7 +24,7 @@ scp "$APK_PATH" "$SERVER_USER@$SERVER_HOST:$REMOTE_PATH"
 ssh "$SERVER_USER@$SERVER_HOST" "systemctl restart series-radar-share.service"
 
 # Verify
-HTTP_URL="http://$SERVER_HOST:8080/series-radar.apk"
+HTTP_URL="https://radar.hajsharifi.online:8443/apk/series-radar.apk"
 echo "✅ Deployed! Verifying..."
 curl -sI "$HTTP_URL" | head -5
 

@@ -84,8 +84,10 @@ cd ../android-native
 
 خروجی: `android-native/app/build/outputs/apk/release/app-release.apk`
 
-- امضای release با `android-native/app/debug.keystore` انجام می‌شود؛ همین
-  امضا برای نصب روی نسخهٔ قبلی الزامی است.
+- امضای release با کلید خصوصی انجام می‌شود که فقط در GitHub Actions secrets
+  است (اثر انگشت گواهی: `835b0667cd4cfff13b40c94df41247b6ad5416d56e0226d3d99644b38618f352`)؛
+  `debug.keystore` داخل ریپو برای release استفاده نمی‌شود و بیلد release بدون
+  کلید خصوصی عمداً fail می‌شود. جزئیات: `docs/SIGNING-MIGRATION.md`.
 - تسک `syncWebAssets` قبل از هر build، `web/dist` را داخل assets کپی می‌کند.
 
 ## انتشار
@@ -101,7 +103,8 @@ git push origin master --tags
 
 گردش‌کار GitHub Actions تگ‌های `v*` را می‌بیند، APK را می‌سازد، امضا و
 نسخه را بررسی می‌کند و Release می‌سازد. فایل هم روی
-`http://31.56.229.237:8080/series-radar.apk` منتشر می‌شود.
+`https://radar.hajsharifi.online:8443/apk/series-radar.apk` منتشر می‌شود.
+پورت‌های HTTP ‏`8080` و `8090` از v1.28.0 فقط روی `127.0.0.1` گوش می‌دهند و از بیرون بسته‌اند؛ تنها ورودی عمومی HTTPS روی `8443` است.
 
 ## مستندات
 
