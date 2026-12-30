@@ -11,8 +11,10 @@ import {
   reminderTimeMsWithLead,
   tehranClock,
   jalaliFromDay,
+  tehranDayFromStamp,
   weekdayName,
 } from "../lib/date";
+import { selectWidgetItems, type WidgetCandidate } from "../lib/widget-items";
 import { applyQuietHours } from "../lib/quiet-hours";
 import { getSettings } from "../lib/settings";
 import { favoriteKey, nativeShowId } from "../lib/favorites";
@@ -264,30 +266,29 @@ export function NativeReminders() {
 
     syncNativeReminders(items);
 
-    // Widget: the three closest future items, sorted by actual time/day.
-    type WidgetItem = {
-      id: number;
-      title: string;
-      subtitle: string;
-      type: "series" | "movie";
-      posterUrl?: string;
-      at: number;
-    };
-    const widgetItems: WidgetItem[] = [];
+    // Widget (v1.30): today's/tomorrow's episodes of starred shows first,
+    // with «امروز»/«فردا» labels; next upcoming only as honest fallback.
+    const widgetCandidates: WidgetCandidate[] = [];
     const widgetKeys = new Set<string>();
+    const today = tehranTodayISO();
 
     for (const show of shows) {
       if (!show.airstamp) continue;
       const at = new Date(show.airstamp).getTime();
-      if (!Number.isFinite(at) || at <= now) continue;
-      const dayLabel = `${weekdayName(show.airstamp)} ${jalaliFromDay(show.airDate ?? show.airstamp.slice(0, 10))}`;
+      const day = tehranDayFromStamp(show.airstamp) ?? show.airDate;
+      if (!Number.isFinite(at) || !day || day < today) continue;
       widgetKeys.add(favoriteKey(show.id, show.source ?? "tmdb"));
-      widgetItems.push({
+      const episode =
+        show.nextEpisode?.season && show.nextEpisode?.number
+          ? `فصل ${show.nextEpisode.season} قسمت ${show.nextEpisode.number} · `
+          : "";
+      widgetCandidates.push({
         id: show.id,
         title: show.title,
-        subtitle: `${dayLabel} • ${show.network ?? "—"}`,
+        subtitle: `${episode}${jalaliFromDay(day)}${show.network ? ` • ${show.network}` : ""}`,
         type: "series",
         posterUrl: show.posterPath ?? undefined,
+        day,
         at,
       });
     }
@@ -296,20 +297,20 @@ export function NativeReminders() {
       const key = favoriteKey(show.id, show.source ?? "tmdb");
       if (widgetKeys.has(key) || !show.airstamp) continue;
       const at = new Date(show.airstamp).getTime();
-      if (!Number.isFinite(at) || at <= now) continue;
-      const dayLabel = `${weekdayName(show.airstamp)} ${jalaliFromDay(show.airDate ?? show.airstamp.slice(0, 10))}`;
+      const day = tehranDayFromStamp(show.airstamp) ?? show.airDate;
+      if (!Number.isFinite(at) || !day || day < today) continue;
       widgetKeys.add(key);
-      widgetItems.push({
+      widgetCandidates.push({
         id: nativeShowId(show.id, show.source ?? "tmdb"),
         title: show.title,
-        subtitle: `${dayLabel} • ${EVENT_LABEL[showEventKind(show)]}`,
+        subtitle: `${jalaliFromDay(day)} • ${EVENT_LABEL[showEventKind(show)]}`,
         type: "series",
         posterUrl: show.posterPath ?? undefined,
+        day,
         at,
       });
     }
 
-    const today = tehranTodayISO();
     for (const movie of catalog.all) {
       const stage = movieStage(movie);
       let day: string | null = null;
@@ -317,26 +318,29 @@ export function NativeReminders() {
       if (stage === "upcoming") {
         day = movie.theatricalDate ?? movie.releaseDate ?? null;
         label = "اکران سینمایی";
-      } else if (stage === "quality" && movie.digitalDate && movie.digitalDate > today) {
+      } else if (stage === "quality" && movie.digitalDate && movie.digitalDate >= today) {
         day = movie.digitalDate;
         label = "انتشار دیجیتال";
       }
-      if (!day || day <= today) continue;
+      if (!day || day < today) continue;
       const at = Date.parse(`${day}T00:00:00Z`);
       if (!Number.isFinite(at)) continue;
-      const dayLabel = `${weekdayName(`${day}T12:00:00Z`)} ${jalaliFromDay(day)}`;
-      widgetItems.push({
+      widgetCandidates.push({
         id: movie.id,
         title: movie.title,
-        subtitle: `${dayLabel} • ${label}`,
+        subtitle: `${jalaliFromDay(day)} • ${label}`,
         type: "movie",
         posterUrl: movie.posterPath ?? undefined,
+        day,
         at,
       });
     }
 
-    widgetItems.sort((a, b) => a.at - b.at);
-    updateWidgetData(widgetItems.slice(0, 3).map(({ at: _at, ...item }) => item));
+    updateWidgetData(
+      selectWidgetItems(widgetCandidates, today, (day) =>
+        weekdayName(`${day}T12:00:00Z`),
+      ),
+    );
   }, [
     shows,
     favorites.items,

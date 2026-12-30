@@ -169,6 +169,41 @@ final class DownloadLogic {
         return ResumeAction.FAIL;
     }
 
+    /** Display/queue rank: active first, then the queue in order. */
+    static int queueRank(String status) {
+        if (STATUS_DOWNLOADING.equals(status)) return 0;
+        if (STATUS_QUEUED.equals(status)) return 1;
+        if (STATUS_PAUSED.equals(status)) return 2;
+        if (STATUS_FAILED.equals(status) || STATUS_MISSING.equals(status)) return 3;
+        return 4;
+    }
+
+    /** Next queue order value (end of queue); orders are only relative. */
+    static long nextQueueOrder(long[] existingOrders) {
+        long max = 0;
+        if (existingOrders != null) {
+            for (long order : existingOrders) {
+                if (order > max) max = order;
+            }
+        }
+        return max + 1;
+    }
+
+    /**
+     * Queue comparator: rank, then queueOrder for queued items, then newest
+     * first for everything else. Returns negative when A comes first.
+     */
+    static int compareQueue(String statusA, long orderA, long createdA,
+                            String statusB, long orderB, long createdB) {
+        int rank = Integer.compare(queueRank(statusA), queueRank(statusB));
+        if (rank != 0) return rank;
+        if (STATUS_QUEUED.equals(statusA) && STATUS_QUEUED.equals(statusB)) {
+            int byOrder = Long.compare(orderA, orderB);
+            if (byOrder != 0) return byOrder;
+        }
+        return Long.compare(createdB, createdA);
+    }
+
     /** Bounded, control-free display title. */
     static String sanitizeTitle(String raw) {
         String title = raw == null ? ""

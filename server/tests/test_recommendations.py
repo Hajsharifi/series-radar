@@ -200,3 +200,65 @@ def test_cold_start_payload(monkeypatch):
     payload = _run(monkeypatch, pool, seeds=[])
     assert payload["coldStart"] is True
     assert payload["items"][0]["reasonFa"] == "محبوب و پرامتیاز"
+
+
+def test_ai_opt_out_never_calls_model(monkeypatch):
+    pool = [_item(1), _item(2, rating=8.0)]
+    calls = []
+
+    def spy(items, profile):
+        calls.append(1)
+        return ["دلیل هوش مصنوعی"] * len(items)
+
+    resolved = [
+        _seed("tv", 1396, weight=6.0, title="Breaking Bad"),
+        _seed("tv", 66732, weight=3.0, genres=(18, 9648), year=2016, rating=8.6),
+    ]
+    monkeypatch.setattr(rec, "resolve_seeds", lambda s: resolved)
+    monkeypatch.setattr(rec, "_candidate_pool", lambda r, p, page: pool)
+    params = {
+        "seeds": [{"type": s_["type"], "id": s_["id"], "weight": s_["weight"]}
+                  for s_ in resolved],
+        "exclude": set(), "page": 1, "limit": 18, "ai": False,
+    }
+    payload = rec.recommendations(
+        params, availability_fn=lambda pairs: {"items": []}, ai_fn=spy)
+    assert calls == [] and payload["aiUsed"] is False
+    assert rec.parse_recommendation_params({"ai": "0"})["ai"] is False
+    assert rec.parse_recommendation_params({})["ai"] is True
+
+
+def test_ai_prompt_sends_no_seed_titles(monkeypatch):
+    profile = rec.compute_profile([
+        _seed("tv", 1396, weight=6.0, title="Breaking Bad"),
+        _seed("tv", 66732, weight=3.0, genres=(18, 9648)),
+    ])
+    items = [{"title": "Candidate", "originalTitle": "Candidate",
+              "matchedGenresFa": ["درام"]}]
+    monkeypatch.setenv("LITELLM_API_KEY", "test-key")
+    monkeypatch.setattr(rec, "cache_get", lambda key, ttl: None)
+    monkeypatch.setattr(rec, "cache_put", lambda key, value: None)
+    captured = {}
+
+    class FakeResponse:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def read(self):
+            return ('{"choices":[{"message":{"content":'
+                    '"[\\"چون درام دوست داری\\"]"}}]}').encode()
+
+    def fake_urlopen(request, timeout):
+        captured["body"] = request.data.decode("utf-8")
+        captured["timeout"] = timeout
+        return FakeResponse()
+
+    monkeypatch.setattr(rec.urllib.request, "urlopen", fake_urlopen)
+    reasons = rec._ai_reasons(items, profile)
+    assert reasons == ["چون درام دوست داری"]
+    assert "Breaking Bad" not in captured["body"]  # seed titles stay home
+    assert "Candidate" in captured["body"]
+    assert captured["timeout"] <= 5  # short timeout, heuristic fallback

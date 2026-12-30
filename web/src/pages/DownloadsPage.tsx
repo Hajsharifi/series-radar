@@ -2,6 +2,8 @@ import { useCallback, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import {
   Captions,
+  ChevronDown,
+  ChevronUp,
   Download,
   HardDrive,
   Pause,
@@ -16,13 +18,21 @@ import {
   downloadStatusLabel,
   formatBytesFa,
   hasOfflineDownloads,
+  hasQueueReorder,
   listOfflineDownloads,
+  moveOfflineDownload,
   pauseOfflineDownload,
   playOfflineDownload,
   resumeOfflineDownload,
   type OfflineDownload,
   type OfflineDownloadsList,
 } from "../lib/offline-downloads";
+import {
+  sortDownloadsForQueue,
+  storageSummary,
+  watchedDownloads,
+} from "../lib/download-queue";
+import { loadPlayHistory } from "../lib/play-history";
 import { EmptyState } from "../components/StateViews";
 import {
   episodeMediaKey,
@@ -97,7 +107,34 @@ export function DownloadsPage() {
     );
   }
 
-  const items = data?.items ?? [];
+  const items = sortDownloadsForQueue(data?.items ?? []);
+  const summary = storageSummary(items);
+  const watched = watchedDownloads(items, loadPlayHistory());
+  const watchedBytes = watched.reduce((sum, item) => sum + item.bytesDownloaded, 0);
+  const activeItems = items.filter(
+    (item) => item.status === "downloading" || item.status === "queued",
+  );
+  const pausedItems = items.filter((item) => item.status === "paused");
+
+  const pauseAll = () => {
+    activeItems.forEach((item) => pauseOfflineDownload(item.id));
+    window.setTimeout(refresh, 300);
+  };
+  const resumeAll = () => {
+    pausedItems.forEach((item) => resumeOfflineDownload(item.id));
+    window.setTimeout(refresh, 300);
+  };
+  const deleteWatched = () => {
+    if (
+      !window.confirm(
+        `${toPersianDigits(watched.length)} قسمت/فیلم دیده‌شده حذف شود و ${formatBytesFa(watchedBytes)} فضا آزاد شود؟`,
+      )
+    ) {
+      return;
+    }
+    watched.forEach((item) => deleteOfflineDownload(item.id));
+    window.setTimeout(refresh, 300);
+  };
 
   return (
     <div className="mx-auto max-w-3xl space-y-4 px-4 py-6">
@@ -123,9 +160,61 @@ export function DownloadsPage() {
       <p className="text-caption leading-relaxed text-muted">
         فایل‌های دانلودشده روی خود گوشی می‌مانند و بدون اینترنت (حتی در حالت
         پرواز) پخش می‌شوند؛ «پخش داخلی» داخل خود اپ با زیرنویس فارسی و ادامهٔ
-        پخش است و MX Player هم به‌عنوان جایگزین کنارش هست. دانلود در پس‌زمینه
-        ادامه دارد و با بستن اپ قطع نمی‌شود.
+        پخش است و MX Player هم به‌عنوان جایگزین کنارش هست. دانلودها یکی‌یکی و
+        به ترتیب صف در پس‌زمینه انجام می‌شوند و با بستن اپ قطع نمی‌شوند.
       </p>
+
+      {items.length > 0 && (
+        <div className="flex flex-wrap items-center gap-2 rounded-card border border-edge/10 bg-panel/70 p-3 text-caption text-muted">
+          <span>
+            دانلودشده: {toPersianDigits(summary.completedCount)} فایل ·{" "}
+            {formatBytesFa(summary.completedBytes)}
+          </span>
+          <span>
+            ناقص/در صف: {formatBytesFa(summary.partialBytes)}
+          </span>
+          {data && data.freeBytes > 0 && (
+            <span>فضای خالی گوشی: {formatBytesFa(data.freeBytes)}</span>
+          )}
+          <span className="mr-auto flex gap-2">
+            {activeItems.length > 0 && (
+              <button
+                type="button"
+                onClick={pauseAll}
+                className="rounded-lg bg-white/8 px-3 py-1.5 font-semibold text-white"
+              >
+                توقف همه
+              </button>
+            )}
+            {pausedItems.length > 0 && (
+              <button
+                type="button"
+                onClick={resumeAll}
+                className="rounded-lg bg-sky-400/15 px-3 py-1.5 font-semibold text-sky-200"
+              >
+                ادامهٔ همه
+              </button>
+            )}
+          </span>
+        </div>
+      )}
+
+      {watched.length > 0 && (
+        <div className="rounded-card border border-amber-400/25 bg-amber-500/10 p-3">
+          <p className="text-caption leading-relaxed text-amber-100">
+            {toPersianDigits(watched.length)} قسمت/فیلم دانلودشده را قبلاً روی
+            همین گوشی پخش کرده‌ای ({formatBytesFa(watchedBytes)}). اگر دیگر
+            لازمشان نداری، حذفشان فضا آزاد می‌کند؛ هیچ‌چیز خودکار حذف نمی‌شود.
+          </p>
+          <button
+            type="button"
+            onClick={deleteWatched}
+            className="mt-2 rounded-lg bg-amber-400/20 px-3.5 py-2 text-caption font-semibold text-amber-100"
+          >
+            حذف دیده‌شده‌ها
+          </button>
+        </div>
+      )}
 
       {items.length === 0 ? (
         <EmptyState
@@ -227,6 +316,11 @@ function DownloadRow({
             }`}
           >
             {downloadStatusLabel(item)}
+            {item.queuePosition > 0 && (
+              <span className="mr-1.5 rounded-full bg-sky-400/12 px-1.5 py-0.5 text-micro font-medium text-sky-300">
+                صف: {toPersianDigits(item.queuePosition)}
+              </span>
+            )}
           </p>
           {item.filename && (
             <p
@@ -326,6 +420,34 @@ function DownloadRow({
             <Pause className="h-4 w-4" strokeWidth={1.9} />
             توقف
           </button>
+        )}
+        {item.status === "queued" && hasQueueReorder() && (
+          <>
+            <button
+              type="button"
+              aria-label={`بالا بردن ${item.title} در صف`}
+              onClick={() => {
+                moveOfflineDownload(item.id, -1);
+                onChanged();
+              }}
+              className="flex items-center gap-1 rounded-xl bg-white/8 px-3 py-2 text-caption font-semibold text-white"
+            >
+              <ChevronUp className="h-4 w-4" strokeWidth={1.9} />
+              بالاتر
+            </button>
+            <button
+              type="button"
+              aria-label={`پایین بردن ${item.title} در صف`}
+              onClick={() => {
+                moveOfflineDownload(item.id, 1);
+                onChanged();
+              }}
+              className="flex items-center gap-1 rounded-xl bg-white/8 px-3 py-2 text-caption font-semibold text-white"
+            >
+              <ChevronDown className="h-4 w-4" strokeWidth={1.9} />
+              پایین‌تر
+            </button>
+          </>
         )}
         {(item.status === "paused" ||
           item.status === "failed" ||

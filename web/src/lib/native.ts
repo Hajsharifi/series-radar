@@ -41,6 +41,8 @@ interface AndroidReminderBridge {
   cancelDownload?(id: string): boolean;
   deleteDownload?(id: string): boolean;
   playDownload?(id: string): boolean;
+  moveDownload?(id: string, direction: number): boolean;
+  saveImageFile?(filename: string, base64Png: string): boolean;
   playInternal?(payloadJson: string): boolean;
   internalPlaybackProgress?(): string;
   downloadAndInstall?(url: string, version: string): void;
@@ -586,6 +588,8 @@ export function updateWidgetData(items: Array<{
   subtitle: string;
   type: "series" | "movie";
   posterUrl?: string;
+  /** «امروز» / «فردا» / weekday label (v1.30 widget). */
+  dayLabel?: string;
 }>): void {
   if (!isNativeApp()) return;
   try {
@@ -604,6 +608,12 @@ export interface UiSourceInfo {
   appVersionCode: number;
   /** Epoch milliseconds of the last successful remote fetch. */
   fetchedAt: number;
+  /** Hash-pin state (v1.30 shell): verified / legacy / rejected / unknown. */
+  hashStatus: "verified" | "legacy" | "rejected" | "unknown";
+  /** UI version from the signed manifest, "" when unknown. */
+  uiVersion: string;
+  /** SHA-256 hex of the checked index, "" when unknown. */
+  indexSha256: string;
 }
 
 /** Asks the Android shell where the loaded web UI came from.
@@ -629,10 +639,47 @@ export function getUiSourceInfo(): UiSourceInfo | null {
         typeof value.fetchedAt === "number" && Number.isFinite(value.fetchedAt)
           ? value.fetchedAt
           : 0,
+      hashStatus:
+        value.hashStatus === "verified" ||
+        value.hashStatus === "legacy" ||
+        value.hashStatus === "rejected"
+          ? value.hashStatus
+          : "unknown",
+      uiVersion: typeof value.uiVersion === "string" ? value.uiVersion : "",
+      indexSha256:
+        typeof value.indexSha256 === "string" ? value.indexSha256 : "",
     };
   } catch {
     return null;
   }
+}
+
+/** Persian hash-pin label for Settings ← درباره. */
+export function hashStatusLabel(info: UiSourceInfo | null): string {
+  if (!info || info.hashStatus === "unknown") return "در نسخهٔ بعدی اپ";
+  if (info.hashStatus === "verified") {
+    return info.uiVersion
+      ? `تأییدشده با امضای سرور (نسخهٔ رابط ${info.uiVersion})`
+      : "تأییدشده با امضای سرور";
+  }
+  if (info.hashStatus === "rejected") {
+    return "رابط آنلاین رد شد (hash جور نبود)؛ نسخهٔ ذخیره‌شده/داخل اپ باز شد";
+  }
+  return "بدون hash منتشرشده (رفتار قبلی)";
+}
+
+/** Saves a PNG into Downloads via the shell (weekly card). False on web/old shell. */
+export function saveImageFileNative(filename: string, base64Png: string): boolean {
+  if (!isNativeApp()) return false;
+  try {
+    return window.AndroidReminders?.saveImageFile?.(filename, base64Png) === true;
+  } catch {
+    return false;
+  }
+}
+
+export function hasSaveImageFile(): boolean {
+  return isNativeApp() && typeof window.AndroidReminders?.saveImageFile === "function";
 }
 
 /** Honest source label: never claims "online" unless the shell said so. */

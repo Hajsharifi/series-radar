@@ -1231,6 +1231,9 @@ public class MainActivity extends Activity {
                 out.put("appVersion", appVersionName());
                 out.put("appVersionCode", appVersionCode());
                 out.put("fetchedAt", remoteUiLoader.sourceFetchedAt());
+                out.put("hashStatus", remoteUiLoader.hashStatus());
+                out.put("uiVersion", remoteUiLoader.uiVersion());
+                out.put("indexSha256", remoteUiLoader.indexSha256());
                 return out.toString();
             } catch (Exception ignored) {
                 return "{\"source\":\"bundled\",\"appVersion\":\"\",\"fetchedAt\":0}";
@@ -1265,6 +1268,37 @@ public class MainActivity extends Activity {
         @JavascriptInterface
         public boolean deleteDownload(String id) {
             return OfflineDownloads.delete(getApplicationContext(), id);
+        }
+
+        /** Move a queued download up/down in the queue (v1.30). */
+        @JavascriptInterface
+        public boolean moveDownload(String id, int direction) {
+            return OfflineDownloads.move(getApplicationContext(), id, direction);
+        }
+
+        /** Save a PNG (weekly card) from base64 into Downloads (v1.30). */
+        @JavascriptInterface
+        public boolean saveImageFile(String filename, String base64Png) {
+            try {
+                if (base64Png == null || base64Png.length() > 8_000_000) {
+                    return false;
+                }
+                String name = filename == null ? "series-radar-week.png" : filename;
+                if (!name.matches("[A-Za-z0-9._-]{1,80}\\.png")) {
+                    name = "series-radar-week.png";
+                }
+                byte[] bytes = android.util.Base64.decode(
+                        base64Png, android.util.Base64.DEFAULT);
+                if (bytes.length < 8
+                        || (bytes[0] & 0xFF) != 0x89
+                        || bytes[1] != 'P' || bytes[2] != 'N' || bytes[3] != 'G') {
+                    return false;
+                }
+                return saveBytes(name, bytes, "image/png",
+                        "کارت تصویری در Downloads ذخیره شد");
+            } catch (Exception ignored) {
+                return false;
+            }
         }
 
         @JavascriptInterface

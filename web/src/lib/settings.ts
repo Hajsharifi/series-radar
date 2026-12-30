@@ -10,6 +10,8 @@ export interface AppSettings {
   quietEnd: string;
   /** «پیشنهاد برای تو» taste personalization; off = no seeds leave the device. */
   personalizationEnabled: boolean;
+  /** AI one-line reasons via the server's free model; off = heuristic only. */
+  aiReasonsEnabled: boolean;
 }
 
 const DEFAULT: AppSettings = {
@@ -18,6 +20,7 @@ const DEFAULT: AppSettings = {
   quietStart: "23:00",
   quietEnd: "07:00",
   personalizationEnabled: true,
+  aiReasonsEnabled: true,
 };
 
 export const LEAD_OPTIONS = [
@@ -45,6 +48,7 @@ export function getSettings(): AppSettings {
       quietStart: validTime(parsed?.quietStart, DEFAULT.quietStart),
       quietEnd: validTime(parsed?.quietEnd, DEFAULT.quietEnd),
       personalizationEnabled: parsed?.personalizationEnabled !== false,
+      aiReasonsEnabled: parsed?.aiReasonsEnabled !== false,
     };
   } catch {
     return { ...DEFAULT };
@@ -79,6 +83,11 @@ export function setQuietHours(enabled: boolean, start: string, end: string): App
 export function setPersonalizationEnabled(enabled: boolean): AppSettings {
   const current = getSettings();
   return save({ ...current, personalizationEnabled: enabled });
+}
+
+export function setAiReasonsEnabled(enabled: boolean): AppSettings {
+  const current = getSettings();
+  return save({ ...current, aiReasonsEnabled: enabled });
 }
 
 export function subscribeSettings(listener: () => void): () => void {

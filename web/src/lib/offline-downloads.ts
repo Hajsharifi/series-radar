@@ -39,6 +39,8 @@ export interface OfflineDownload {
   subtitleError: string;
   localUri: string;
   createdAt: number;
+  /** 1-based position in the active queue (0 = not queued; older shells omit it). */
+  queuePosition: number;
 }
 
 export interface OfflineDownloadsList {
@@ -143,6 +145,7 @@ function parseItem(value: unknown): OfflineDownload | null {
     subtitleError: typeof item.subtitleError === "string" ? item.subtitleError : "",
     localUri: typeof item.localUri === "string" ? item.localUri : "",
     createdAt: Number(item.createdAt) || 0,
+    queuePosition: Math.max(0, Number(item.queuePosition) || 0),
   };
 }
 
@@ -200,6 +203,21 @@ export function deleteOfflineDownload(id: string): boolean {
 /** Hands the downloaded file (+ Persian subtitle) to MX Player. */
 export function playOfflineDownload(id: string): boolean {
   return callBridge("playDownload", id);
+}
+
+/** True when the shell supports reordering the queue (v1.30+). */
+export function hasQueueReorder(): boolean {
+  return hasOfflineDownloads() && typeof bridge()?.moveDownload === "function";
+}
+
+/** Move a queued download one step up (-1) or down (+1). */
+export function moveOfflineDownload(id: string, direction: -1 | 1): boolean {
+  if (!hasQueueReorder() || !id) return false;
+  try {
+    return bridge()?.moveDownload?.(id, direction) === true;
+  } catch {
+    return false;
+  }
 }
 
 export function findDownloadByUrl(

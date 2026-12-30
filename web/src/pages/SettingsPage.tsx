@@ -19,6 +19,7 @@ import {
   getBackgroundCheckStatus,
   getPlayerDiagnostics,
   getUiSourceInfo,
+  hashStatusLabel,
   isNativeApp,
   openExactAlarmSettings,
   openExternalUrl,
@@ -536,6 +537,9 @@ export function SettingsPage() {
         <h2 className="mb-2 text-sm font-bold text-white">درباره</h2>
         <Row label="نسخهٔ رابط کاربری" value={toPersianDigits(__APP_VERSION__)} />
         <Row label="منبع رابط کاربری" value={uiSourceLabel(uiSource, isNativeApp())} />
+        {isNativeApp() && (
+          <Row label="بررسی اصالت رابط (hash)" value={hashStatusLabel(uiSource)} />
+        )}
         {uiSource?.appVersion ? (
           <Row label="نسخهٔ اپ اندروید" value={toPersianDigits(uiSource.appVersion)} />
         ) : null}

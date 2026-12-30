@@ -139,6 +139,13 @@ export function tehranDateFromStamp(stamp?: string | null): Date | null {
   return new Date(parts.y, parts.m - 1, parts.d, 12, 0, 0, 0);
 }
 
+/** Tehran calendar day (YYYY-MM-DD) of an ISO instant, or null. */
+export function tehranDayFromStamp(stamp?: string | null): string | null {
+  const parts = tehranParts(stamp);
+  if (!parts) return null;
+  return `${parts.y}-${pad(parts.m)}-${pad(parts.d)}`;
+}
+
 export function jalaliFromStamp(stamp?: string | null): string {
   const date = tehranDateFromStamp(stamp);
   return date ? jalaliDate(date) : "نامشخص";

@@ -152,6 +152,11 @@ export function RecommendationsRow() {
                   {year && <span className="tabular-nums">{toPersianDigits(year)}</span>}
                 </p>
                 <p className="mt-0.5 line-clamp-2 text-micro leading-relaxed text-ink-300">
+                  {item.aiReasonFa && (
+                    <span className="me-1 rounded-md bg-violet-400/15 px-1 py-px font-semibold text-violet-300">
+                      دلیل هوشمند
+                    </span>
+                  )}
                   {item.reasonFa}
                 </p>
                 <button

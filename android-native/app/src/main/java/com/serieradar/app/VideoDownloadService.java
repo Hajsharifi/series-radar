@@ -48,6 +48,7 @@ public class VideoDownloadService extends Service {
     static final String ACTION_PAUSE = "com.serieradar.app.DOWNLOAD_PAUSE";
     static final String ACTION_RESUME = "com.serieradar.app.DOWNLOAD_RESUME";
     static final String ACTION_CANCEL = "com.serieradar.app.DOWNLOAD_CANCEL";
+    static final String ACTION_SYNC_QUEUE = "com.serieradar.app.DOWNLOAD_SYNC_QUEUE";
     static final String EXTRA_ID = "download_id";
 
     private static final String CHANNEL_ID = "video_downloads";
@@ -83,6 +84,17 @@ public class VideoDownloadService extends Service {
         }
     }
 
+    /** Rebuild the in-memory queue from persisted queueOrder (reorder). */
+    static void syncQueue(Context context) {
+        Intent intent = new Intent(context, VideoDownloadService.class);
+        intent.setAction(ACTION_SYNC_QUEUE);
+        try {
+            context.startService(intent);
+        } catch (Exception ignored) {
+            /* not running: the persisted order applies on next enqueue */
+        }
+    }
+
     static void sendAction(Context context, String action, String id) {
         Intent intent = new Intent(context, VideoDownloadService.class);
         intent.setAction(action);
@@ -108,6 +120,10 @@ public class VideoDownloadService extends Service {
         if (intent == null) return START_STICKY;
         String action = intent.getAction();
         String id = intent.getStringExtra(EXTRA_ID);
+        if (ACTION_SYNC_QUEUE.equals(action)) {
+            rebuildQueueFromStore();
+            return START_STICKY;
+        }
         if (id == null || id.isEmpty()) return START_STICKY;
 
         if (ACTION_PAUSE.equals(action)) {
@@ -133,6 +149,47 @@ public class VideoDownloadService extends Service {
         releaseWakeLock();
         executor.shutdownNow();
         super.onDestroy();
+    }
+
+    /** Queue order after a reorder tap: store order wins, active untouched. */
+    private void rebuildQueueFromStore() {
+        try {
+            org.json.JSONArray stored = DownloadStore.load(this);
+            java.util.List<org.json.JSONObject> queued = new java.util.ArrayList<>();
+            for (int i = 0; i < stored.length(); i++) {
+                org.json.JSONObject item = stored.optJSONObject(i);
+                if (item != null && DownloadLogic.STATUS_QUEUED.equals(
+                        item.optString("status"))) {
+                    queued.add(item);
+                }
+            }
+            java.util.Collections.sort(queued, (a, b) -> {
+                int byOrder = Long.compare(
+                        a.optLong("queueOrder", 0), b.optLong("queueOrder", 0));
+                return byOrder != 0 ? byOrder : Long.compare(
+                        a.optLong("createdAt", 0), b.optLong("createdAt", 0));
+            });
+            synchronized (queue) {
+                queue.clear();
+                queuedOrActive.clear();
+                if (activeId != null) queuedOrActive.add(activeId);
+                for (org.json.JSONObject item : queued) {
+                    String queuedId = item.optString("id");
+                    if (!queuedId.equals(activeId)
+                            && !pauseRequested.contains(queuedId)
+                            && !cancelRequested.contains(queuedId)
+                            && queuedOrActive.add(queuedId)) {
+                        queue.add(queuedId);
+                    }
+                }
+                if (!queue.isEmpty() && activeId == null) {
+                    executor.execute(this::drainQueue);
+                }
+            }
+        } catch (Exception ignored) {
+            /* keep the existing in-memory queue */
+        }
+        stopIfIdle();
     }
 
     private void requestPause(String id) {

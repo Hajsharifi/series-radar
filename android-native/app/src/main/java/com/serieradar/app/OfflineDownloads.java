@@ -75,6 +75,7 @@ final class OfflineDownloads {
             item.put("subtitleError", "");
             item.put("status", DownloadLogic.STATUS_QUEUED);
             item.put("error", "");
+            item.put("queueOrder", nextQueueOrder(context));
             DownloadStore.upsert(context, item);
             VideoDownloadService.enqueue(context, item.optString("id"));
             return result(true, item.optString("id"),
@@ -139,8 +140,21 @@ final class OfflineDownloads {
                 out.put("localUri", exists ? localUri(context, video) : "");
                 items.add(out);
             }
-            Collections.sort(items, (a, b) -> Long.compare(
-                    b.optLong("createdAt", 0), a.optLong("createdAt", 0)));
+            Collections.sort(items, (a, b) -> DownloadLogic.compareQueue(
+                    a.optString("status"), a.optLong("queueOrder", 0),
+                    a.optLong("createdAt", 0),
+                    b.optString("status"), b.optLong("queueOrder", 0),
+                    b.optLong("createdAt", 0)));
+            // 1-based position inside the active queue for the UI badge.
+            int position = 0;
+            for (JSONObject item : items) {
+                if (DownloadLogic.isActiveStatus(item.optString("status"))) {
+                    position += 1;
+                    item.put("queuePosition", position);
+                } else {
+                    item.put("queuePosition", 0);
+                }
+            }
             JSONObject root = new JSONObject();
             root.put("items", new JSONArray(items));
             root.put("totalStoredBytes", totalStored);
@@ -178,12 +192,71 @@ final class OfflineDownloads {
         try {
             item.put("status", DownloadLogic.STATUS_QUEUED);
             item.put("error", "");
+            item.put("queueOrder", nextQueueOrder(context));
             DownloadStore.upsert(context, item);
         } catch (Exception ignored) {
             /* enqueue below still runs */
         }
         VideoDownloadService.enqueue(context, id);
         return true;
+    }
+
+    /**
+     * Move a queued download one step up (-1) or down (+1) in the queue.
+     * The persisted queueOrder is swapped with the neighbour and the
+     * service rebuilds its in-memory queue from the store, so the new
+     * order is what actually downloads next. The active download is not
+     * movable (pause it first).
+     */
+    static boolean move(Context context, String id, int direction) {
+        if (id == null || direction == 0) return false;
+        try {
+            JSONArray stored = DownloadStore.load(context);
+            List<JSONObject> queued = new ArrayList<>();
+            for (int i = 0; i < stored.length(); i++) {
+                JSONObject item = stored.optJSONObject(i);
+                if (item != null && DownloadLogic.STATUS_QUEUED.equals(
+                        item.optString("status"))) {
+                    queued.add(item);
+                }
+            }
+            Collections.sort(queued, (a, b) -> {
+                int byOrder = Long.compare(
+                        a.optLong("queueOrder", 0), b.optLong("queueOrder", 0));
+                return byOrder != 0 ? byOrder : Long.compare(
+                        a.optLong("createdAt", 0), b.optLong("createdAt", 0));
+            });
+            int index = -1;
+            for (int i = 0; i < queued.size(); i++) {
+                if (id.equals(queued.get(i).optString("id"))) index = i;
+            }
+            int target = index + (direction < 0 ? -1 : 1);
+            if (index < 0 || target < 0 || target >= queued.size()) return false;
+            // Renumber first so equal/legacy orders cannot block the swap.
+            for (int i = 0; i < queued.size(); i++) {
+                queued.get(i).put("queueOrder", (long) (i + 1));
+            }
+            JSONObject moving = queued.get(index);
+            JSONObject neighbour = queued.get(target);
+            long order = moving.optLong("queueOrder", 0);
+            moving.put("queueOrder", neighbour.optLong("queueOrder", 0));
+            neighbour.put("queueOrder", order);
+            for (JSONObject item : queued) DownloadStore.upsert(context, item);
+            VideoDownloadService.syncQueue(context);
+            return true;
+        } catch (Exception ignored) {
+            return false;
+        }
+    }
+
+    private static long nextQueueOrder(Context context) {
+        JSONArray stored = DownloadStore.load(context);
+        long[] orders = new long[stored.length()];
+        for (int i = 0; i < stored.length(); i++) {
+            JSONObject item = stored.optJSONObject(i);
+            orders[i] = item == null ? 0 : item.optLong("queueOrder", 0);
+        }
+        return DownloadLogic.nextQueueOrder(orders);
     }
 
     /** Cancel (in-flight) and delete (finished) share one cleanup path. */

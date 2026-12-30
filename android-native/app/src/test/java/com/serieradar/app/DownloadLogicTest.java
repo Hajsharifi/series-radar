@@ -99,4 +99,30 @@ public class DownloadLogicTest {
         assertEquals("a b", DownloadLogic.sanitizeTitle("ab"));
         assertTrue(DownloadLogic.sanitizeTitle("x".repeat(300)).length() <= 200);
     }
+
+    @Test
+    public void queueOrderAppendsAtEnd() {
+        assertEquals(1L, DownloadLogic.nextQueueOrder(null));
+        assertEquals(1L, DownloadLogic.nextQueueOrder(new long[0]));
+        assertEquals(6L, DownloadLogic.nextQueueOrder(new long[]{3, 5, 1}));
+    }
+
+    @Test
+    public void queueComparatorRanksActiveThenQueuedByOrder() {
+        // Downloading before queued, queued before paused/completed.
+        assertTrue(DownloadLogic.compareQueue("downloading", 9, 1,
+                "queued", 1, 2) < 0);
+        assertTrue(DownloadLogic.compareQueue("queued", 1, 1,
+                "paused", 0, 9) < 0);
+        assertTrue(DownloadLogic.compareQueue("paused", 0, 1,
+                "completed", 0, 9) < 0);
+        // Inside the queue the persisted order wins over creation time.
+        assertTrue(DownloadLogic.compareQueue("queued", 2, 100,
+                "queued", 3, 1) < 0);
+        assertTrue(DownloadLogic.compareQueue("queued", 3, 1,
+                "queued", 2, 100) > 0);
+        // Completed: newest first.
+        assertTrue(DownloadLogic.compareQueue("completed", 0, 100,
+                "completed", 0, 1) < 0);
+    }
 }

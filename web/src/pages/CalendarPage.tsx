@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { CalendarDays, ChevronLeft, ChevronRight, Star } from "lucide-react";
+import { CalendarDays, ChevronLeft, ChevronRight, ImageDown, Share2, Star, X } from "lucide-react";
 import { useFavorites } from "../hooks/useFavorites";
 import { useMovieCatalog, useMovieFavorites } from "../hooks/useMovies";
 import { usePullToRefresh } from "../hooks/usePullToRefresh";
@@ -29,7 +29,18 @@ import { useAvailability } from "../lib/availability";
 import { Poster } from "../components/Poster";
 import { buildIcs, downloadTextFile, icsFilename } from "../lib/ics";
 import { EmptyState } from "../components/StateViews";
-import { isNativeApp, saveCalendarFile } from "../lib/native";
+import {
+  hasSaveImageFile,
+  isNativeApp,
+  saveCalendarFile,
+  saveImageFileNative,
+} from "../lib/native";
+import {
+  blobToBase64,
+  buildWeeklyCardModel,
+  canvasToPngBlob,
+  drawWeeklyCard,
+} from "../lib/weekly-card";
 import type { Show } from "../types";
 
 /**
@@ -115,6 +126,8 @@ export default function CalendarPage() {
   const [view, setView] = useState<"week" | "month">("week");
   const [weekOffset, setWeekOffset] = useState(0);
   const [notice, setNotice] = useState("");
+  const [cardUrl, setCardUrl] = useState<string | null>(null);
+  const [cardBlob, setCardBlob] = useState<Blob | null>(null);
   const today = tehranToday();
 
   const days = useMemo(
@@ -244,6 +257,76 @@ export default function CalendarPage() {
     window.setTimeout(() => setNotice(""), 4000);
   }
 
+  async function makeWeeklyCard() {
+    const model = buildWeeklyCardModel(
+      days,
+      entries,
+      `${jalaliFromDay(from)} تا ${jalaliFromDay(to)}`,
+      view === "week" ? weekTitle : "این ماه",
+    );
+    const canvas = document.createElement("canvas");
+    try {
+      await document.fonts?.ready;
+    } catch {
+      /* fallback font is fine */
+    }
+    drawWeeklyCard(canvas, model);
+    const blob = await canvasToPngBlob(canvas);
+    if (!blob) {
+      setNotice("ساختن کارت تصویری ممکن نشد.");
+      return;
+    }
+    if (cardUrl) URL.revokeObjectURL(cardUrl);
+    setCardBlob(blob);
+    setCardUrl(URL.createObjectURL(blob));
+  }
+
+  async function shareWeeklyCard() {
+    if (!cardBlob) return;
+    const file = new File([cardBlob], "series-radar-week.png", {
+      type: "image/png",
+    });
+    const nav = navigator as Navigator & {
+      canShare?: (data: { files: File[] }) => boolean;
+      share?: (data: { files: File[]; title: string; text: string }) => Promise<void>;
+    };
+    if (nav.canShare?.({ files: [file] }) && nav.share) {
+      try {
+        await nav.share({
+          files: [file],
+          title: "قسمت‌های این هفته",
+          text: "قسمت‌های این هفتهٔ سریال‌های ستاره‌شده‌ام در رادار سریال",
+        });
+        return;
+      } catch {
+        /* user cancelled or share failed: fall through to save */
+      }
+    }
+    await saveWeeklyCard();
+  }
+
+  async function saveWeeklyCard() {
+    if (!cardBlob) return;
+    if (hasSaveImageFile()) {
+      const base64 = await blobToBase64(cardBlob);
+      if (saveImageFileNative("series-radar-week.png", base64)) {
+        setNotice("کارت تصویری در پوشهٔ Downloads ذخیره شد.");
+        return;
+      }
+    }
+    const url = URL.createObjectURL(cardBlob);
+    const anchor = document.createElement("a");
+    anchor.href = url;
+    anchor.download = "series-radar-week.png";
+    anchor.click();
+    window.setTimeout(() => URL.revokeObjectURL(url), 4000);
+    setNotice(
+      isNativeApp()
+        ? "ذخیرهٔ مستقیم تصویر در نسخهٔ بعدی اپ می‌آید؛ اگر دانلود شروع نشد، از کارت اسکرین‌شات بگیر."
+        : "کارت تصویری دانلود شد.",
+    );
+  }
+
   const weekTitle =
     weekOffset === 0
       ? "این هفته"
@@ -282,6 +365,14 @@ export default function CalendarPage() {
             className="rounded-lg bg-emerald-400 px-3 py-2 text-caption font-semibold text-emerald-950"
           >
             خروجی تقویم
+          </button>
+          <button
+            type="button"
+            onClick={() => void makeWeeklyCard()}
+            className="flex items-center gap-1.5 rounded-lg bg-amber-400 px-3 py-2 text-caption font-semibold text-amber-950"
+          >
+            <ImageDown className="h-4 w-4" strokeWidth={2} />
+            کارت تصویری هفته
           </button>
         </div>
       </header>
@@ -530,6 +621,53 @@ export default function CalendarPage() {
               </article>
             </Link>
           ))}
+        </div>
+      )}
+
+      {cardUrl && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-label="کارت تصویری هفته"
+          onClick={() => setCardUrl(null)}
+        >
+          <div
+            className="max-h-full w-full max-w-sm space-y-3 overflow-y-auto"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <img
+              src={cardUrl}
+              alt="کارت تصویری قسمت‌های هفته"
+              className="w-full rounded-2xl border border-white/10"
+            />
+            <div className="flex gap-2">
+              <button
+                type="button"
+                onClick={() => void shareWeeklyCard()}
+                className="flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-amber-400 px-4 py-2.5 text-caption font-bold text-amber-950"
+              >
+                <Share2 className="h-4 w-4" strokeWidth={2} />
+                اشتراک‌گذاری
+              </button>
+              <button
+                type="button"
+                onClick={() => void saveWeeklyCard()}
+                className="flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-white/10 px-4 py-2.5 text-caption font-semibold text-white"
+              >
+                <ImageDown className="h-4 w-4" strokeWidth={2} />
+                ذخیرهٔ تصویر
+              </button>
+              <button
+                type="button"
+                aria-label="بستن کارت تصویری"
+                onClick={() => setCardUrl(null)}
+                className="rounded-xl bg-white/10 px-3 py-2.5 text-white"
+              >
+                <X className="h-4 w-4" strokeWidth={2} />
+              </button>
+            </div>
+          </div>
         </div>
       )}
 

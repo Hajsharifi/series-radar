@@ -19,12 +19,15 @@ titles with an honest ``coldStart`` flag instead of pretending to know
 the user's taste.
 
 Optional AI blurb: when ``LITELLM_API_KEY`` is set in the API service
-environment, one short call to the local LiteLLM proxy (model
-``free-chat``) writes a one-line Persian reason for the top picks. Only
-genre names and candidate/seed titles are sent. Any failure, timeout or
-malformed answer falls back to the heuristic reasons — the feature never
-depends on it. The key is read from the environment only; it is never
-logged or returned.
+environment, one short call to the local LiteLLM proxy (the server's free
+model, ``LITELLM_MODEL``) writes a one-line Persian reason for the top
+picks. Only genre labels and the candidate titles are sent — never the
+user's seed/favourite titles, and no profile is stored server-side (the
+answer is cached by prompt hash for a day). The client can turn it off
+with ``ai=0`` (Settings toggle), in which case no model call happens at
+all. Any failure, timeout or malformed answer falls back to the heuristic
+reasons — the feature never depends on it. The key is read from the
+environment only; it is never logged or returned.
 """
 
 import concurrent.futures
@@ -166,6 +169,9 @@ def parse_recommendation_params(query):
         "exclude": exclude,
         "page": min(MAX_PAGE, max(1, page)),
         "limit": min(MAX_LIMIT, max(6, limit)),
+        # ai=0 is the Settings opt-out: heuristic reasons only, no model call.
+        "ai": str(query.get("ai") or "1").strip().lower() not in (
+            "0", "false", "off", "no"),
     }
 
 
@@ -460,8 +466,8 @@ def _ai_reasons(items, profile):
     base = os.environ.get("LITELLM_BASE_URL", "http://127.0.0.1:4000").rstrip("/")
     picks = items[:AI_TOP_PICKS]
     genres = "، ".join(g["labelFa"] for g in profile["topGenres"][:3])
-    seed_titles = "، ".join(
-        (s["originalTitle"] or s["title"]) for s in profile["seeds"][:4])
+    # Only genre labels + candidate titles leave for the model; the user's
+    # favourite (seed) titles are personal and are never sent.
     lines = []
     for index, item in enumerate(picks, 1):
         title = item.get("originalTitle") or item.get("title")
@@ -469,10 +475,10 @@ def _ai_reasons(items, profile):
         lines.append("%d. %s (%s)" % (index, title, matched))
     prompt = (
         "برای هر عنوان یک دلیل کوتاه فارسی (حداکثر ۸ کلمه) بنویس که چرا به "
-        "سلیقهٔ کاربر می‌خورد. ژانرهای مورد علاقه: %s. عنوان‌های محبوبش: %s.\n"
+        "سلیقهٔ کاربر می‌خورد. ژانرهای مورد علاقهٔ کاربر: %s.\n"
         "عنوان‌های پیشنهادی:\n%s\n"
         "فقط یک آرایهٔ JSON از رشته‌ها برگردان، به همان ترتیب، بدون توضیح اضافه."
-        % (genres, seed_titles, "\n".join(lines))
+        % (genres, "\n".join(lines))
     )
     cache_key = "taste_ai_" + hashlib.sha256(
         prompt.encode("utf-8")).hexdigest()[:40]
@@ -591,10 +597,12 @@ def recommendations(params, availability_fn=None, ai_fn=None):
         })
 
     ai_used = False
-    try:
-        ai_reasons = (ai_fn or _ai_reasons)(items, profile)
-    except Exception:
-        ai_reasons = None
+    ai_reasons = None
+    if params.get("ai", True):
+        try:
+            ai_reasons = (ai_fn or _ai_reasons)(items, profile)
+        except Exception:
+            ai_reasons = None
     if ai_reasons:
         ai_used = True
         for item, reason in zip(items, ai_reasons):

@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { toPersianDigits } from "../lib/date";
 import {
   getSettings,
+  setAiReasonsEnabled,
   setPersonalizationEnabled,
   subscribeSettings,
 } from "../lib/settings";
@@ -24,11 +25,16 @@ import {
 export function TasteProfileCard() {
   const [version, setVersion] = useState(0);
   const [enabled, setEnabled] = useState(() => getSettings().personalizationEnabled);
+  const [aiEnabled, setAiEnabled] = useState(() => getSettings().aiReasonsEnabled);
   const [message, setMessage] = useState("");
 
   useEffect(() => subscribeTasteStore(() => setVersion((v) => v + 1)), []);
   useEffect(
-    () => subscribeSettings(() => setEnabled(getSettings().personalizationEnabled)),
+    () =>
+      subscribeSettings(() => {
+        setEnabled(getSettings().personalizationEnabled);
+        setAiEnabled(getSettings().aiReasonsEnabled);
+      }),
     [],
   );
 
@@ -47,6 +53,16 @@ export function TasteProfileCard() {
       next
         ? "پیشنهاد شخصی فعال شد."
         : "پیشنهاد شخصی خاموش شد؛ دیگر هیچ بذری از گوشی فرستاده نمی‌شود.",
+    );
+  }
+
+  function toggleAi(next: boolean) {
+    setAiReasonsEnabled(next);
+    setAiEnabled(next);
+    setMessage(
+      next
+        ? "دلیل هوشمند فعال شد؛ فقط ژانرها و نام عنوان‌های پیشنهادی به مدل رایگان سرور خودمان می‌رود."
+        : "دلیل هوشمند خاموش شد؛ دلیل‌ها فقط با قاعدهٔ محلی ساخته می‌شوند و هیچ درخواستی به مدل نمی‌رود.",
     );
   }
 
@@ -89,6 +105,39 @@ export function TasteProfileCard() {
           />
         </button>
       </div>
+
+      {enabled && (
+        <div className="mt-3 flex items-center justify-between gap-3">
+          <span className="text-caption text-muted">
+            دلیل هوشمند با مدل رایگان سرور
+            {query.data && (
+              <span className="block text-micro text-muted">
+                {aiEnabled
+                  ? query.data.aiUsed
+                    ? "آخرین پیشنهادها دلیل هوشمند دارند."
+                    : "مدل الان در دسترس نبود؛ دلیل‌ها محلی ساخته شدند."
+                  : "خاموش است؛ دلیل‌ها محلی‌اند."}
+              </span>
+            )}
+          </span>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={aiEnabled}
+            aria-label="دلیل هوشمند با مدل رایگان سرور"
+            onClick={() => toggleAi(!aiEnabled)}
+            className={`sr-no-tap relative h-7 w-12 shrink-0 rounded-full transition ${
+              aiEnabled ? "bg-violet-400/80" : "bg-white/15"
+            }`}
+          >
+            <span
+              className={`absolute top-1 h-5 w-5 rounded-full bg-white transition-all ${
+                aiEnabled ? "start-6" : "start-1"
+              }`}
+            />
+          </button>
+        </div>
+      )}
 
       {enabled && (
         <>

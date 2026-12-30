@@ -25,6 +25,7 @@ import { getMovieFavorites } from "./movie-favorites";
 import { getTrackedMovies } from "./movie-track";
 import { loadPlayHistory } from "./play-history";
 import { STORAGE_KEYS } from "./storage-keys";
+import { getSettings } from "./settings";
 
 export type TasteMediaType = "movie" | "tv";
 
@@ -301,7 +302,11 @@ export interface RecommendationsPayload {
   page: number;
 }
 
-export function recommendationsUrl(signals: TasteSignals, page: number): string {
+export function recommendationsUrl(
+  signals: TasteSignals,
+  page: number,
+  aiReasons = true,
+): string {
   const params = new URLSearchParams();
   if (signals.seeds.length) {
     params.set(
@@ -311,6 +316,8 @@ export function recommendationsUrl(signals: TasteSignals, page: number): string 
   }
   if (signals.exclude.length) params.set("exclude", signals.exclude.join(","));
   params.set("page", String(Math.min(5, Math.max(1, page))));
+  // Off = the server must not call the free model at all (heuristic only).
+  if (!aiReasons) params.set("ai", "0");
   return apiUrl(`/api/recommendations?${params.toString()}`);
 }
 
@@ -333,7 +340,9 @@ export async function fetchRecommendations(
   signals: TasteSignals,
   page: number,
 ): Promise<RecommendationsPayload> {
-  const response = await fetch(recommendationsUrl(signals, page));
+  const response = await fetch(
+    recommendationsUrl(signals, page, getSettings().aiReasonsEnabled),
+  );
   if (!response.ok) throw new Error(`HTTP ${response.status}`);
   const data = (await response.json()) as RecommendationsPayload;
   return { ...data, items: filterRecommendations(data.items ?? [], signals.exclude) };
@@ -365,7 +374,9 @@ export function useRecommendations(
     "|" +
     signals.exclude.join(",") +
     "|" +
-    page;
+    page +
+    "|" +
+    (getSettings().aiReasonsEnabled ? "ai" : "noai");
   const [state, setState] = useState<{
     data: RecommendationsPayload | undefined;
     isLoading: boolean;

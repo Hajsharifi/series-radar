@@ -15,7 +15,7 @@ import { useFavoriteEpisodes } from "../hooks/useFavoriteEpisodes";
 import { useLiveTVSections } from "../hooks/useLiveTV";
 import { useMovieFavorites } from "../hooks/useMovies";
 import { usePullToRefresh } from "../hooks/usePullToRefresh";
-import { CATEGORY_LABEL, genreLabel } from "../lib/labels";
+import { genreLabel } from "../lib/labels";
 
 import { favoriteKey } from "../lib/favorites";
 import { countNonDefaultFilters } from "../lib/radar-filters";
@@ -44,7 +44,6 @@ import {
 import type { Movie, Show } from "../types";
 import { ShowCard, ShowRow } from "../components/ShowCard";
 import { CompactShowRow } from "../components/CompactShowRow";
-import { MovieCard } from "../components/MovieCard";
 import { fetchBoxOffice } from "../lib/boxoffice";
 import { fetchShowcase, type ShowcaseItem } from "../lib/showcase";
 import { EmptyState, SkeletonCards } from "../components/StateViews";
@@ -52,71 +51,17 @@ import { LayoutGrid, List, Radar, RefreshCw, RotateCcw, Rows3, Search, Share2, S
 import { Button, Chip, Input, SectionHeader } from "../components/ui";
 import { Poster } from "../components/Poster";
 import { ContinueWatching } from "../components/ContinueWatching";
+import {
+  COUNTRY_FILTERS,
+  FILTERS,
+  GENRES,
+  LANGUAGE_FILTERS,
+  SORT_OPTIONS,
+  isUnscripted,
+  languageKey,
+} from "./radar/constants";
+import { RadarShowcaseSections } from "./radar/RadarSections";
 import { RecommendationsRow } from "../components/RecommendationsRow";
-
-const FILTERS: Array<{ key: ShowFilters["category"]; label: string }> = [
-  { key: "all", label: "همه" },
-  { key: "new", label: CATEGORY_LABEL.new },
-  { key: "returning", label: CATEGORY_LABEL.returning },
-];
-
-const GENRES = ["Drama", "Comedy", "Crime", "Thriller", "Sci-Fi", "Fantasy", "Animation", "Documentary"];
-
-const SORT_OPTIONS: Array<{ key: RadarSort; label: string }> = [
-  { key: "date", label: "تاریخ پخش" },
-  { key: "rating", label: "امتیاز" },
-  { key: "popularity", label: "محبوبیت" },
-  { key: "alphabetical", label: "الفبا" },
-];
-
-const UNSCRIPTED_GENRES = new Set([
-  "Reality", "Talk Show", "Talk", "Game Show", "رئالیتی", "تاک‌شو", "مسابقه",
-]);
-
-function isUnscripted(show: Show): boolean {
-  return (show.genres ?? []).some((genre) => UNSCRIPTED_GENRES.has(genre));
-}
-
-const LANGUAGE_FILTERS = [
-  { key: "all", label: "همهٔ زبان‌ها" },
-  { key: "en", label: "انگلیسی" },
-  { key: "ko", label: "کره‌ای" },
-  { key: "ja", label: "ژاپنی" },
-  { key: "es", label: "اسپانیایی" },
-  { key: "tr", label: "ترکی" },
-  { key: "hi", label: "هندی" },
-  { key: "ar", label: "عربی" },
-];
-
-const COUNTRY_FILTERS = [
-  { key: "all", label: "همهٔ کشورها" },
-  { key: "US", label: "آمریکا" },
-  { key: "GB", label: "بریتانیا" },
-  { key: "KR", label: "کره جنوبی" },
-  { key: "JP", label: "ژاپن" },
-  { key: "ES", label: "اسپانیا" },
-  { key: "TR", label: "ترکیه" },
-  { key: "IN", label: "هند" },
-  { key: "CA", label: "کانادا" },
-  { key: "AU", label: "استرالیا" },
-  { key: "FR", label: "فرانسه" },
-  { key: "DE", label: "آلمان" },
-];
-
-function languageKey(value?: string | null): string {
-  if (!value) return "";
-  const key = value.trim().toLowerCase();
-  const map: Record<string, string> = {
-    en: "en", english: "en",
-    ko: "ko", korean: "ko",
-    ja: "ja", japanese: "ja",
-    es: "es", spanish: "es",
-    tr: "tr", turkish: "tr",
-    hi: "hi", hindi: "hi",
-    ar: "ar", arabic: "ar",
-  };
-  return map[key] ?? key;
-}
 
 export function RadarPage() {
   const schedule = useScheduleContext();
@@ -594,91 +539,15 @@ export function RadarPage() {
 
       {!hasNarrowingFilters && <RecommendationsRow />}
 
-      {showcase.length > 0 && !hasNarrowingFilters && (
-        <section>
-          <SectionHeader
-            className="mb-3"
-            title="جدید و محبوب در سایت"
-            description="بهروزرسانی هر ۶ ساعت از صفحهٔ اصلی سایت"
-          />
-          <div className="sr-hide-scrollbar -mx-4 flex gap-3 overflow-x-auto px-4 pb-1">
-            {showcase.map((item) => (
-              <a
-                key={item.url}
-                href={item.url}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="relative w-[120px] shrink-0"
-              >
-                <div className="overflow-hidden rounded-card border border-edge/10 bg-panel/80 shadow-card">
-                  <img
-                    src={item.posterUrl}
-                    alt={item.title}
-                    loading="lazy"
-                    className="aspect-[2/3] w-full object-cover"
-                  />
-                </div>
-                <p className="mt-1 line-clamp-2 text-center text-micro text-muted">{item.title}</p>
-              </a>
-            ))}
-          </div>
-        </section>
-      )}
-
-      {suggestions.length > 0 && !hasNarrowingFilters && (
-        <section>
-          <SectionHeader
-            className="mb-3"
-            title="پیشنهاد رادار"
-            description="بر اساس ستاره‌ها و سلیقهٔ تو، فقط روی همین دستگاه"
-          />
-          <div className="space-y-2">
-            {suggestions.map(({ show, reasons }) => (
-              <div
-                key={`${show.source ?? "tmdb"}:${show.id}`}
-                className="flex flex-wrap items-center gap-3 rounded-card border border-edge/10 bg-panel/70 p-3"
-              >
-                <Link to={`/tv/${show.id}`} className="sr-no-tap shrink-0">
-                  <Poster show={show} className="h-[54px] w-[38px]" rounded="rounded-lg" />
-                </Link>
-                <Link to={`/tv/${show.id}`} className="min-w-0 flex-1 truncate text-copy hover:text-brand">
-                  {show.title}
-                </Link>
-                <span className="rounded-full bg-white/6 px-2.5 py-1 text-caption text-ink-200">
-                  {reasons[0] ?? "پیشنهاد محلی"}
-                </span>
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  onClick={() => featuredDismissed.dismiss(`${show.source ?? "tmdb"}:${show.id}`)}
-                >
-                  خبر ندارم
-                </Button>
-              </div>
-            ))}
-          </div>
-        </section>
-      )}
-
-      {radarMovies.length > 0 && !hasNarrowingFilters && (
-        <section>
-          <SectionHeader
-            className="mb-3"
-            title="فیلمهای پیشنهادی"
-            description="گیشهٔ خوب یا کیفیت دیجیتال آمده، با امتیاز بالا"
-          />
-          <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-            {radarMovies.map((movie) => (
-              <MovieCard
-                key={movie.id}
-                movie={movie}
-                tab="quality"
-                favorite={movieFavorites.ids.has(movie.id)}
-                onToggleFavorite={(item) => movieFavorites.toggle(item.id)}
-              />
-            ))}
-          </div>
-        </section>
+      {!hasNarrowingFilters && (
+        <RadarShowcaseSections
+          showcase={showcase}
+          suggestions={suggestions}
+          radarMovies={radarMovies}
+          favoriteMovieIds={movieFavorites.ids}
+          onDismissSuggestion={(key) => featuredDismissed.dismiss(key)}
+          onToggleMovieFavorite={(movieId) => movieFavorites.toggle(movieId)}
+        />
       )}
 
       {/* Live TV - On the Air */}

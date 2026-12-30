@@ -40,6 +40,7 @@ import {
   nextEpisodeRef,
   pickNextEpisodeFile,
 } from "../lib/next-episode";
+import { episodeRange, pickQueueFile } from "../lib/download-queue";
 import {
   episodeMediaKey,
   movieMediaKey,
@@ -498,6 +499,8 @@ export function SourcesPanel({
   const [subtitleEnabled, setSubtitleEnabled] = useState(true);
   const [downloads, setDownloads] = useState<OfflineDownload[]>([]);
   const [downloadNotice, setDownloadNotice] = useState("");
+  const [queueCount, setQueueCount] = useState(5);
+  const [queueBusy, setQueueBusy] = useState(false);
   const navigate = useNavigate();
   const downloadsSupported = hasOfflineDownloads();
 
@@ -682,6 +685,101 @@ export function SourcesPanel({
     }
   };
 
+  /**
+   * «افزودن چند قسمت به صف»: from the selected episode, fetch each next
+   * episode's direct files and enqueue the best Persian file (dub first,
+   * up to 1080p) with its subtitle when needed. Sequential on purpose —
+   * the sources API is bounded and the queue itself downloads one by one.
+   */
+  const handleQueueAdd = async () => {
+    if (type !== "tv" || queueBusy) return;
+    if (!downloadsSupported) {
+      setDownloadNotice(
+        isNativeApp()
+          ? "برای صف دانلود اپ را به آخرین نسخه به‌روز کنید."
+          : "صف دانلود آفلاین فقط داخل اپ اندروید است.",
+      );
+      return;
+    }
+    const refs = episodeRange(seasonOptions, season, episode, queueCount);
+    setQueueBusy(true);
+    let added = 0;
+    let skipped = 0;
+    let failed = 0;
+    try {
+      for (const ref of refs) {
+        setDownloadNotice(
+          `در حال افزودن به صف… فصل ${toPersianDigits(ref.season)} قسمت ${toPersianDigits(ref.episode)}`,
+        );
+        try {
+          const payload =
+            ref.season === season && ref.episode === episode && data
+              ? data
+              : await fetchSources(type, tmdbId, ref.season, ref.episode);
+          const file = pickQueueFile(payload.ccloud.items);
+          if (!file) {
+            failed += 1;
+            continue;
+          }
+          const existing = findDownloadByUrl(
+            listOfflineDownloads()?.items ?? [],
+            file.url,
+          );
+          if (
+            existing &&
+            (existing.status === "queued" ||
+              existing.status === "downloading" ||
+              existing.status === "completed" ||
+              existing.status === "paused")
+          ) {
+            skipped += 1;
+            continue;
+          }
+          let subtitleUrl = "";
+          if (file.kind !== "softsub" && file.kind !== "dub" && subtitleEnabled) {
+            try {
+              const subs = await fetchSubtitles(
+                type, tmdbId, ref.season, ref.episode, file.filename,
+              );
+              const best = pickBestSubtitle(subs.items, file.filename);
+              if (best) subtitleUrl = subtitleFileUrl(best);
+            } catch {
+              /* subtitle is best-effort; the video still queues */
+            }
+          }
+          const result = startOfflineDownload({
+            url: file.url,
+            title: `${payload.title} S${String(ref.season).padStart(2, "0")}E${String(ref.episode).padStart(2, "0")}`,
+            filename: file.filename,
+            type,
+            tmdbId,
+            season: ref.season,
+            episode: ref.episode,
+            quality: file.quality,
+            kind: file.kind,
+            posterUrl: posterUrl ?? "",
+            subtitleUrl,
+            subtitleName: "فارسی",
+          });
+          if (result?.ok && !result.duplicate) added += 1;
+          else if (result?.duplicate) skipped += 1;
+          else failed += 1;
+        } catch {
+          failed += 1;
+        }
+      }
+    } finally {
+      setQueueBusy(false);
+      setDownloads(listOfflineDownloads()?.items ?? []);
+    }
+    setDownloadNotice(
+      `${toPersianDigits(added)} قسمت به صف دانلود اضافه شد` +
+        (skipped ? `؛ ${toPersianDigits(skipped)} قسمت از قبل بود` : "") +
+        (failed ? `؛ برای ${toPersianDigits(failed)} قسمت فایل مستقیم پیدا نشد` : "") +
+        ". ترتیب و توقف/ادامه در صفحهٔ «دانلودها» است.",
+    );
+  };
+
   return (
     <section className="space-y-3 rounded-card border border-sky-400/15 bg-panel/70 p-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -762,6 +860,46 @@ export function SourcesPanel({
             </select>
           </label>
         </div>
+      )}
+
+      {open && type === "tv" && (
+        <div className="flex flex-wrap items-center gap-2 rounded-xl border border-sky-400/15 bg-sky-500/5 px-3 py-2">
+          <span className="text-caption font-semibold text-sky-200">
+            صف دانلود چندقسمتی
+          </span>
+          <label className="flex items-center gap-1.5 text-caption text-muted">
+            از این قسمت،
+            <select
+              value={queueCount}
+              onChange={(event) => setQueueCount(Number(event.target.value))}
+              className="rounded-lg border border-edge/15 bg-black/30 px-2 py-1 text-caption text-white"
+              aria-label="تعداد قسمت برای صف دانلود"
+            >
+              {[3, 5, 10].map((count) => (
+                <option key={count} value={count}>
+                  {toPersianDigits(count)} قسمت
+                </option>
+              ))}
+            </select>
+          </label>
+          <button
+            type="button"
+            disabled={queueBusy}
+            onClick={() => void handleQueueAdd()}
+            className="rounded-lg bg-sky-400/15 px-3.5 py-1.5 text-caption font-semibold text-sky-200 disabled:opacity-50"
+          >
+            {queueBusy ? "در حال افزودن…" : "افزودن به صف"}
+          </button>
+          <span className="text-micro text-muted">
+            بهترین فایل فارسی هر قسمت (دوبله در اولویت، تا 1080) یکی‌یکی دانلود می‌شود.
+          </span>
+        </div>
+      )}
+
+      {open && downloadNotice && !data && (
+        <p role="status" className="text-caption text-sky-200">
+          {downloadNotice}
+        </p>
       )}
 
       {open && query.isLoading && (

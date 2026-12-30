@@ -91,6 +91,11 @@ public final class RemoteUiLoader {
     private volatile Source source = Source.BUNDLED;
     private volatile long sourceFetchedAt = 0L;
     private volatile boolean forcedBundled = false;
+    // Hash-pin state of the last index check (v1.30): verified / legacy /
+    // rejected, plus the manifest UI version and index hash for Settings.
+    private volatile UiHashPin.Status hashStatus = UiHashPin.Status.LEGACY;
+    private volatile String uiVersion = "";
+    private volatile String indexSha256 = "";
 
     public RemoteUiLoader(Context context, FallbackListener listener) {
         this.cacheDir = new File(context.getCacheDir(), "remote-web");
@@ -120,6 +125,19 @@ public final class RemoteUiLoader {
 
     public long sourceFetchedAt() {
         return sourceFetchedAt;
+    }
+
+    /** verified / legacy / rejected — shown in Settings ← درباره. */
+    public String hashStatus() {
+        return hashStatus.name().toLowerCase(Locale.ROOT);
+    }
+
+    public String uiVersion() {
+        return uiVersion;
+    }
+
+    public String indexSha256() {
+        return indexSha256;
     }
 
     public void forceBundled() {
@@ -171,6 +189,26 @@ public final class RemoteUiLoader {
             if (!isValidIndexHtml(html)) {
                 markBundledLocked();
                 return null;
+            }
+            // A cached index that was hash-verified when stored must still
+            // match its stored signed manifest; a tampered cache is dropped
+            // to the bundled UI instead of being served.
+            File manifest = manifestFile();
+            if (manifest.isFile()) {
+                String manifestJson = new String(
+                        readFileBounded(manifest, 16 * 1024),
+                        StandardCharsets.UTF_8);
+                UiHashPin.Result pin = UiHashPin.verify(bytes, manifestJson);
+                if (pin.status == UiHashPin.Status.REJECTED) {
+                    hashStatus = pin.status;
+                    markBundledLocked();
+                    return null;
+                }
+                if (hashStatus != UiHashPin.Status.REJECTED) {
+                    hashStatus = pin.status;
+                    uiVersion = pin.version;
+                    indexSha256 = pin.indexSha256;
+                }
             }
             for (String name : referencedAssets(html)) {
                 File asset = new File(assetsDir, name);
@@ -252,12 +290,46 @@ public final class RemoteUiLoader {
     }
 
     private IndexFetch fetchIndex() throws IOException {
+        // Hash pin (v1.30): fetch the signed manifest first. A missing
+        // manifest is a legacy deploy and keeps the old behaviour; a
+        // manifest whose hash/signature does not verify rejects the remote
+        // index and the caller falls back to cached/bundled.
+        String manifestJson = null;
+        try {
+            HttpResult manifest = httpGet(
+                    REMOTE_BASE + "/ui-manifest.json", 1500, 3000, 16 * 1024);
+            if (manifest != null) {
+                manifestJson = new String(manifest.body, StandardCharsets.UTF_8);
+            }
+        } catch (Throwable ignored) {
+            manifestJson = null;
+        }
         HttpResult result = httpGet(REMOTE_BASE + "/", 1500, 3000, MAX_INDEX_BYTES);
         if (result == null) return null;
         if (!isHtmlContentType(result.contentType)) return null;
         String html = new String(result.body, StandardCharsets.UTF_8);
         if (!isValidIndexHtml(html)) return null;
+        UiHashPin.Result pin = UiHashPin.verify(result.body, manifestJson);
+        hashStatus = pin.status;
+        uiVersion = pin.version;
+        indexSha256 = pin.indexSha256;
+        if (pin.status == UiHashPin.Status.REJECTED) return null;
+        if (pin.status == UiHashPin.Status.VERIFIED && manifestJson != null) {
+            writeAtomic(manifestFile(),
+                    manifestJson.getBytes(StandardCharsets.UTF_8));
+        } else {
+            // Legacy deploy: a stale stored manifest must not reject the
+            // legacy cached index on the next offline start.
+            try {
+                manifestFile().delete();
+            } catch (Throwable ignored) {
+            }
+        }
         return new IndexFetch(result.body, html);
+    }
+
+    private File manifestFile() {
+        return new File(cacheDir, "ui-manifest.json");
     }
 
     private static HttpResult httpGet(String urlText, int connectTimeoutMs,

@@ -58,13 +58,18 @@ public class WidgetProvider extends AppWidgetProvider {
                 views.setViewVisibility(R.id.widget_list, android.view.View.VISIBLE);
                 views.removeAllViews(R.id.widget_list);
 
-                int count = Math.min(items.length(), 3);
+                int count = Math.min(items.length(), 5);
                 for (int i = 0; i < count; i++) {
                     JSONObject item = items.getJSONObject(i);
                     RemoteViews itemView = new RemoteViews(context.getPackageName(), R.layout.widget_item);
 
                     String title = item.optString("title", "—");
                     String subtitle = item.optString("subtitle", "—");
+                    // v1.30: «امروز»/«فردا» day label from the web UI.
+                    String dayLabel = item.optString("dayLabel", "");
+                    if (!dayLabel.isEmpty() && !subtitle.startsWith(dayLabel)) {
+                        subtitle = dayLabel + " • " + subtitle;
+                    }
                     String type = item.optString("type", "movie");
                     // RemoteViews cannot fetch network images; hide the slot
                     // instead of shipping an empty dark rectangle.
