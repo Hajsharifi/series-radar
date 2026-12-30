@@ -156,7 +156,10 @@ public class PlayerActivity extends Activity {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             getWindow().setDecorFitsSystemWindows(false);
         }
-        hideSystemBars();
+        // hideSystemBars() must NOT run here: before setContentView the
+        // decorView may still be null (Xiaomi) and getInsetsController()
+        // NPEs inside PhoneWindow. It runs after setContentView in
+        // buildUi() and again from onWindowFocusChanged().
 
         videoUrl = extra(EXTRA_URL);
         localPath = extra(EXTRA_LOCAL_PATH);
@@ -330,6 +333,7 @@ public class PlayerActivity extends Activity {
         });
 
         setContentView(root);
+        hideSystemBars();
     }
 
     private View buildTopBar() {
@@ -733,18 +737,35 @@ public class PlayerActivity extends Activity {
         return Math.round(value * getResources().getDisplayMetrics().density);
     }
 
+    @Override
+    public void onWindowFocusChanged(boolean hasFocus) {
+        super.onWindowFocusChanged(hasFocus);
+        if (hasFocus) hideSystemBars();
+    }
+
     private void hideSystemBars() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            WindowInsetsController controller =
-                    getWindow().getInsetsController();
-            if (controller != null) {
-                controller.hide(WindowInsets.Type.systemBars());
-                controller.setSystemBarsBehavior(
-                        WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
-                return;
+        // DecorView is created lazily; before setContentView (or on some
+        // OEM builds, Xiaomi included) getWindow().getInsetsController()
+        // dereferences a null decorView and crashes the activity start.
+        // System bars are cosmetic: never let them kill playback.
+        if (getWindow() == null) return;
+        View decor = getWindow().peekDecorView();
+        if (decor == null) return;
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                WindowInsetsController controller =
+                        getWindow().getInsetsController();
+                if (controller != null) {
+                    controller.hide(WindowInsets.Type.systemBars());
+                    controller.setSystemBarsBehavior(
+                            WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+                    return;
+                }
             }
+        } catch (RuntimeException ignored) {
+            // fall through to the legacy flags below
         }
-        getWindow().getDecorView().setSystemUiVisibility(
+        decor.setSystemUiVisibility(
                 View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
                         | View.SYSTEM_UI_FLAG_FULLSCREEN
                         | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
