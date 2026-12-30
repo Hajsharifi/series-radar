@@ -23,6 +23,7 @@ final class PlayerProgressStore {
     private static final String PREFS = "player_progress";
     private static final String KEY_ITEMS = "items";
     private static final String KEY_OFFSETS = "subtitle_offsets";
+    private static final String KEY_FONT_SIZE = "subtitle_font_size";
     /** Keep the store bounded; oldest resume points are pruned first. */
     private static final int MAX_ITEMS = 100;
 
@@ -154,5 +155,18 @@ final class PlayerProgressStore {
         long clamped = Math.max(-PlayerLogic.MAX_SUBTITLE_OFFSET_MS,
                 Math.min(PlayerLogic.MAX_SUBTITLE_OFFSET_MS, offsetMs));
         prefs(context).edit().putLong(KEY_OFFSETS + ":" + key, clamped).apply();
+    }
+
+    /** Preferred subtitle text size, remembered across titles/sessions. */
+    static float subtitleFontSize(Context context) {
+        float value = prefs(context).getFloat(
+                KEY_FONT_SIZE, PlayerLogic.SUBTITLE_FONT_SIZES[1]);
+        return PlayerLogic.clampSubtitleFontSize(value);
+    }
+
+    static void saveSubtitleFontSize(Context context, float size) {
+        prefs(context).edit()
+                .putFloat(KEY_FONT_SIZE, PlayerLogic.clampSubtitleFontSize(size))
+                .apply();
     }
 }

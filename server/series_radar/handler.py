@@ -35,6 +35,7 @@ from .config import HOST, PORT, TMDB, TMDB_HEADERS, TMDB_TOKEN, UA
 from .config import ALLOWED_ORIGINS, METRICS_TOKEN, VERSION
 from .discover import discover, parse_discover_params
 from .downloads import MAX_KEYS, film2media_bases, match_downloads
+from .health import get_sources_health
 from .http import localized_collection, tmdb_get
 from .metrics import inc_error, inc_request, observe_latency, snapshot
 from .people import person_detail
@@ -174,6 +175,11 @@ class Handler(BaseHTTPRequestHandler):
                     "time": dt.datetime.now(dt.timezone.utc).isoformat().replace("+00:00", "Z"),
                 }
                 return self.send_json(payload, 200 if healthy else 503)
+            if path == "/api/sources/health":
+                # «سلامت منابع» dashboard: cached light probes of
+                # Film2Media, Donyaye Serial, CCloud and the subtitle
+                # providers (status, last check, current domain).
+                return self.send_json(get_sources_health(force=force))
             if path == "/api/calendar":
                 # Release calendar / continue-watching batch: episodes of
                 # followed series inside a bounded window (see calendar.py).

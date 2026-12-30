@@ -57,8 +57,11 @@ describe("playInternalVideo", () => {
       title: "Dune S01E02",
       subtitleUrl: "https://radar.example/fa.srt",
       subtitleName: "فارسی",
+      subtitleOptions: [],
       mediaKey: "tv:7:s1e2",
       downloadId: "",
+      nextEpisode: null,
+      nextEpisodeLabel: "",
     });
   });
 

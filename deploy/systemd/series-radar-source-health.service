@@ -1,0 +1,9 @@
+[Unit]
+Description=Series Radar source-health check (Telegram alert on change only)
+After=network-online.target series-radar-api.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 /opt/series-radar-api/source-health-alert.py
+StateDirectory=series-radar

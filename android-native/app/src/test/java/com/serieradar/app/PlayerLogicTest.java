@@ -112,4 +112,23 @@ public class PlayerLogicTest {
         assertEquals("۱٫۵×", PlayerLogic.toPersianDigits(PlayerLogic.speedLabel(1.5f)));
         assertEquals("۲×", PlayerLogic.toPersianDigits(PlayerLogic.speedLabel(2.0f)));
     }
+
+    @Test
+    public void subtitleFontSizeSnapsCyclesAndLabels() {
+        assertEquals(0.055f, PlayerLogic.clampSubtitleFontSize(0.05f), 0.0001f);
+        assertEquals(0.04f, PlayerLogic.clampSubtitleFontSize(0.01f), 0.0001f);
+        assertEquals(0.085f, PlayerLogic.clampSubtitleFontSize(0.5f), 0.0001f);
+        assertEquals(0.07f, PlayerLogic.nextSubtitleFontSize(0.055f), 0.0001f);
+        assertEquals(0.04f, PlayerLogic.nextSubtitleFontSize(0.085f), 0.0001f);
+        assertEquals("معمولی", PlayerLogic.subtitleFontSizeLabelFa(0.055f));
+        assertEquals("خیلی درشت", PlayerLogic.subtitleFontSizeLabelFa(0.085f));
+    }
+
+    @Test
+    public void autoplayNextNeedsFileAndNoCancel() {
+        assertTrue(PlayerLogic.shouldAutoplayNext(true, false));
+        assertFalse(PlayerLogic.shouldAutoplayNext(true, true));
+        assertFalse(PlayerLogic.shouldAutoplayNext(false, false));
+        assertEquals(10, PlayerLogic.NEXT_EPISODE_COUNTDOWN_SECONDS);
+    }
 }

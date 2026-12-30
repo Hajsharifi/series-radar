@@ -1,6 +1,10 @@
 package com.serieradar.app;
 
 import android.app.Activity;
+import android.app.AlertDialog;
+import android.os.Build;
+import android.view.WindowInsets;
+import android.view.WindowInsetsController;
 import android.content.pm.ActivityInfo;
 import android.graphics.Color;
 import android.graphics.Typeface;
@@ -41,6 +45,11 @@ import java.io.InputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -70,6 +79,9 @@ public class PlayerActivity extends Activity {
     static final String EXTRA_SUBTITLE_LOCAL_PATH = "subtitleLocalPath";
     static final String EXTRA_SUBTITLE_NAME = "subtitleName";
     static final String EXTRA_MEDIA_KEY = "mediaKey";
+    static final String EXTRA_SUBTITLE_OPTIONS = "subtitleOptions";
+    static final String EXTRA_NEXT_EPISODE = "nextEpisode";
+    static final String EXTRA_NEXT_LABEL = "nextEpisodeLabel";
 
     private static final int MAX_SUBTITLE_BYTES = 2 * 1024 * 1024;
     private static final long SUBTITLE_WAIT_MS = 6_000L;
@@ -79,6 +91,11 @@ public class PlayerActivity extends Activity {
     private TextView statusText;
     private TextView offsetLabel;
     private Button subtitleToggleButton;
+    private Button fontSizeButton;
+    private Button unlockButton;
+    private View nextOverlay;
+    private TextView nextOverlayText;
+    private TextView titleView;
     private View topBar;
     private View controlRow;
     private View errorOverlay;
@@ -99,6 +116,25 @@ public class PlayerActivity extends Activity {
     private boolean started = false;
     private boolean wasPlaying = false;
     private long resumeMs = 0L;
+    private boolean locked = false;
+    private float subtitleFontSize = PlayerLogic.SUBTITLE_FONT_SIZES[1];
+    private String nextEpisodeJson = "";
+    private String nextEpisodeLabel = "";
+    private boolean nextCancelled = false;
+    private int countdownLeft = 0;
+
+    /** One switchable Persian subtitle (url + display name). */
+    private static final class SubtitleChoice {
+        final String url;
+        final String name;
+
+        SubtitleChoice(String url, String name) {
+            this.url = url;
+            this.name = name;
+        }
+    }
+
+    private final List<SubtitleChoice> subtitleOptions = new ArrayList<>();
 
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final ExecutorService subtitleExecutor = Executors.newSingleThreadExecutor();
@@ -106,7 +142,7 @@ public class PlayerActivity extends Activity {
         @Override
         public void run() {
             saveProgress();
-            handler.postDelayed(this, 5_000L);
+            handler.postDelayed(this, 2_000L);
         }
     };
 
@@ -115,6 +151,11 @@ public class PlayerActivity extends Activity {
         super.onCreate(savedInstanceState);
         setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        // targetSdk 35 edge-to-edge: the player is fullscreen by design,
+        // so draw behind the (hidden) system bars explicitly.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            getWindow().setDecorFitsSystemWindows(false);
+        }
         hideSystemBars();
 
         videoUrl = extra(EXTRA_URL);
@@ -137,6 +178,18 @@ public class PlayerActivity extends Activity {
         if (!subtitleLocalPath.isEmpty() && !isAppStorageFile(subtitleLocalPath)) {
             subtitleLocalPath = "";
         }
+        parseSubtitleOptions(extra(EXTRA_SUBTITLE_OPTIONS));
+        nextEpisodeJson = extra(EXTRA_NEXT_EPISODE);
+        nextEpisodeLabel = extra(EXTRA_NEXT_LABEL);
+        // No subtitle attached yet but the web layer sent options from the
+        // subtitle API: auto-pick the best (first) one so playback still
+        // starts subtitled; the viewer can switch mid-playback.
+        if (subtitleUrl.isEmpty() && subtitleLocalPath.isEmpty()
+                && !subtitleOptions.isEmpty()) {
+            subtitleUrl = subtitleOptions.get(0).url;
+            subtitleName = subtitleOptions.get(0).name;
+        }
+        subtitleFontSize = PlayerProgressStore.subtitleFontSize(this);
         subtitleOffsetMs = PlayerProgressStore.subtitleOffsetMs(this, mediaKey);
         resumeMs = PlayerLogic.resumePositionMs(
                 PlayerProgressStore.positionMs(this, mediaKey),
@@ -150,6 +203,26 @@ public class PlayerActivity extends Activity {
     private String extra(String key) {
         String value = getIntent() == null ? null : getIntent().getStringExtra(key);
         return value == null ? "" : value.trim();
+    }
+
+    private void parseSubtitleOptions(String json) {
+        subtitleOptions.clear();
+        if (json == null || json.isEmpty()) return;
+        try {
+            JSONArray array = new JSONArray(json);
+            for (int i = 0; i < array.length() && subtitleOptions.size() < 20; i++) {
+                JSONObject item = array.optJSONObject(i);
+                if (item == null) continue;
+                String url = item.optString("url", "").trim();
+                if (!MainActivity.isHttpVideoUrl(url)) continue;
+                String name = MainActivity.sanitizeSubtitleName(
+                        item.optString("name", "فارسی"));
+                subtitleOptions.add(new SubtitleChoice(url,
+                        name.isEmpty() ? "فارسی" : name + " " + (subtitleOptions.size() + 1)));
+            }
+        } catch (Exception ignored) {
+            subtitleOptions.clear();
+        }
     }
 
     private boolean isPlayableSource() {
@@ -196,7 +269,7 @@ public class PlayerActivity extends Activity {
             playerView.getSubtitleView().setStyle(new CaptionStyleCompat(
                     Color.WHITE, Color.TRANSPARENT, Color.TRANSPARENT,
                     CaptionStyleCompat.EDGE_TYPE_OUTLINE, Color.BLACK, null));
-            playerView.getSubtitleView().setFractionalTextSize(0.055f);
+            playerView.getSubtitleView().setFractionalTextSize(subtitleFontSize);
         }
         root.addView(playerView, new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT,
@@ -226,6 +299,22 @@ public class PlayerActivity extends Activity {
         rowParams.bottomMargin = dp(76);
         root.addView(controlRow, rowParams);
 
+        unlockButton = chipButton("🔓 باز کردن قفل");
+        unlockButton.setVisibility(View.GONE);
+        unlockButton.setOnClickListener(v -> setLocked(false));
+        FrameLayout.LayoutParams unlockParams = new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
+        unlockParams.bottomMargin = dp(24);
+        root.addView(unlockButton, unlockParams);
+
+        nextOverlay = buildNextOverlay();
+        nextOverlay.setVisibility(View.GONE);
+        root.addView(nextOverlay, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT));
+
         errorOverlay = buildErrorOverlay();
         errorOverlay.setVisibility(View.GONE);
         root.addView(errorOverlay, new FrameLayout.LayoutParams(
@@ -234,6 +323,7 @@ public class PlayerActivity extends Activity {
 
         playerView.setControllerVisibilityListener(
                 (PlayerView.ControllerVisibilityListener) visibility -> {
+            if (locked) return;
             topBar.setVisibility(visibility);
             controlRow.setVisibility(visibility);
             if (visibility == View.VISIBLE) hideSystemBars();
@@ -253,7 +343,7 @@ public class PlayerActivity extends Activity {
         back.setOnClickListener(v -> finish());
         bar.addView(back);
 
-        TextView titleView = new TextView(this);
+        titleView = new TextView(this);
         titleView.setText(title.isEmpty() ? "پخش داخلی" : title);
         titleView.setTextColor(Color.WHITE);
         titleView.setTextSize(15);
@@ -272,6 +362,16 @@ public class PlayerActivity extends Activity {
             restartButton.setVisibility(View.GONE);
         });
         bar.addView(restartButton);
+
+        if (!nextEpisodeJson.isEmpty()) {
+            Button next = chipButton("قسمت بعد ⏭");
+            next.setOnClickListener(v -> playNextEpisode());
+            bar.addView(next);
+        }
+
+        Button lock = chipButton("🔒 قفل");
+        lock.setOnClickListener(v -> setLocked(true));
+        bar.addView(lock);
 
         Button mx = chipButton("پخش با MX Player");
         mx.setOnClickListener(v -> openInMxPlayer());
@@ -326,7 +426,249 @@ public class PlayerActivity extends Activity {
         Button offsetPlus = chipButton("زیرنویس +۰٫۵ث");
         offsetPlus.setOnClickListener(v -> changeSubtitleOffset(500L));
         row.addView(offsetPlus);
+
+        Button switchSubtitle = chipButton("تعویض زیرنویس");
+        switchSubtitle.setOnClickListener(v -> showSubtitlePicker());
+        row.addView(switchSubtitle);
+
+        fontSizeButton = chipButton(fontSizeButtonText());
+        fontSizeButton.setOnClickListener(v -> cycleSubtitleFontSize());
+        row.addView(fontSizeButton);
         return row;
+    }
+
+
+    private String fontSizeButtonText() {
+        return "فونت زیرنویس: "
+                + PlayerLogic.subtitleFontSizeLabelFa(subtitleFontSize);
+    }
+
+    private void cycleSubtitleFontSize() {
+        subtitleFontSize = PlayerLogic.nextSubtitleFontSize(subtitleFontSize);
+        PlayerProgressStore.saveSubtitleFontSize(this, subtitleFontSize);
+        if (playerView.getSubtitleView() != null) {
+            playerView.getSubtitleView().setFractionalTextSize(subtitleFontSize);
+        }
+        fontSizeButton.setText(fontSizeButtonText());
+    }
+
+    /** Screen lock: controls disappear, only the unlock chip remains. */
+    private void setLocked(boolean value) {
+        locked = value;
+        unlockButton.setVisibility(value ? View.VISIBLE : View.GONE);
+        topBar.setVisibility(value ? View.GONE : View.VISIBLE);
+        controlRow.setVisibility(value ? View.GONE : View.VISIBLE);
+        playerView.setUseController(!value);
+        if (value) {
+            Toast.makeText(this, "کنترل‌ها قفل شد", Toast.LENGTH_SHORT).show();
+        }
+        hideSystemBars();
+    }
+
+    /** Switch the Persian subtitle mid-playback, without leaving. */
+    private void showSubtitlePicker() {
+        if (subtitleOptions.isEmpty()) {
+            Toast.makeText(this,
+                    "زیرنویس دیگری برای این عنوان پیدا نشد",
+                    Toast.LENGTH_LONG).show();
+            return;
+        }
+        String[] names = new String[subtitleOptions.size() + 1];
+        for (int i = 0; i < subtitleOptions.size(); i++) {
+            names[i] = subtitleOptions.get(i).name
+                    + (subtitleOptions.get(i).url.equals(subtitleUrl) ? " ✓" : "");
+        }
+        names[subtitleOptions.size()] = "بدون زیرنویس";
+        new AlertDialog.Builder(this)
+                .setTitle("زیرنویس فارسی")
+                .setItems(names, (dialog, which) -> {
+                    if (which >= subtitleOptions.size()) {
+                        applySubtitleChoice(null);
+                    } else {
+                        applySubtitleChoice(subtitleOptions.get(which));
+                    }
+                })
+                .show();
+    }
+
+    private void applySubtitleChoice(SubtitleChoice choice) {
+        if (player == null || !started) return;
+        long position = player.getCurrentPosition();
+        boolean playing = player.getPlayWhenReady();
+        if (choice == null) {
+            originalSrt = null;
+            subtitleUrl = "";
+            subtitleEnabled = false;
+            player.setMediaItem(buildMediaItem(null), position);
+            player.prepare();
+            player.setPlayWhenReady(playing);
+            applySubtitleEnabled();
+            return;
+        }
+        subtitleUrl = choice.url;
+        subtitleName = choice.name;
+        subtitleLocalPath = "";
+        subtitleEnabled = true;
+        Toast.makeText(this, "در حال آوردن زیرنویس…", Toast.LENGTH_SHORT).show();
+        subtitleExecutor.execute(() -> {
+            String srt = fetchSubtitle();
+            handler.post(() -> {
+                if (player == null) return;
+                if (srt == null || srt.trim().isEmpty()) {
+                    Toast.makeText(this, "این زیرنویس نیامد؛ قبلی ماند",
+                            Toast.LENGTH_LONG).show();
+                    return;
+                }
+                originalSrt = srt;
+                long now = player.getCurrentPosition();
+                boolean wasPlayingNow = player.getPlayWhenReady();
+                player.setMediaItem(buildMediaItem(writeShiftedSubtitle()), now);
+                player.prepare();
+                player.setPlayWhenReady(wasPlayingNow);
+                applySubtitleEnabled();
+            });
+        });
+    }
+
+    private View buildNextOverlay() {
+        LinearLayout overlay = new LinearLayout(this);
+        overlay.setOrientation(LinearLayout.VERTICAL);
+        overlay.setGravity(Gravity.CENTER);
+        overlay.setPadding(dp(24), dp(24), dp(24), dp(24));
+        overlay.setBackgroundColor(0xCC000000);
+
+        nextOverlayText = new TextView(this);
+        nextOverlayText.setTextColor(Color.WHITE);
+        nextOverlayText.setTextSize(17);
+        nextOverlayText.setGravity(Gravity.CENTER);
+        overlay.addView(nextOverlayText);
+
+        LinearLayout buttons = new LinearLayout(this);
+        buttons.setOrientation(LinearLayout.HORIZONTAL);
+        buttons.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams buttonsParams = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT);
+        buttonsParams.topMargin = dp(18);
+        overlay.addView(buttons, buttonsParams);
+
+        Button playNow = chipButton("پخش قسمت بعد");
+        playNow.setOnClickListener(v -> playNextEpisode());
+        buttons.addView(playNow);
+
+        Button cancel = chipButton("لغو");
+        cancel.setOnClickListener(v -> {
+            nextCancelled = true;
+            handler.removeCallbacks(countdownTick);
+            nextOverlay.setVisibility(View.GONE);
+            statusText.setText("پخش تمام شد");
+            statusText.setVisibility(View.VISIBLE);
+        });
+        buttons.addView(cancel);
+
+        Button back = chipButton("بازگشت");
+        back.setOnClickListener(v -> finish());
+        buttons.addView(back);
+        return overlay;
+    }
+
+    private final Runnable countdownTick = new Runnable() {
+        @Override
+        public void run() {
+            if (!PlayerLogic.shouldAutoplayNext(
+                    !nextEpisodeJson.isEmpty(), nextCancelled)) {
+                return;
+            }
+            if (countdownLeft <= 0) {
+                playNextEpisode();
+                return;
+            }
+            nextOverlayText.setText("قسمت بعد تا "
+                    + PlayerLogic.toPersianDigits(String.valueOf(countdownLeft))
+                    + " ثانیهٔ دیگر پخش می‌شود…");
+            countdownLeft--;
+            handler.postDelayed(this, 1_000L);
+        }
+    };
+
+    /** Episode ended: autoplay-next with countdown, or an honest button. */
+    private void onEpisodeEnded() {
+        PlayerProgressStore.clear(this, mediaKey);
+        if (locked) setLocked(false);
+        if (!nextEpisodeJson.isEmpty()) {
+            nextCancelled = false;
+            countdownLeft = PlayerLogic.NEXT_EPISODE_COUNTDOWN_SECONDS;
+            nextOverlay.setVisibility(View.VISIBLE);
+            handler.removeCallbacks(countdownTick);
+            handler.post(countdownTick);
+        } else if (!nextEpisodeLabel.isEmpty()) {
+            // Next episode exists but no playable file was resolved:
+            // say so honestly instead of pretending autoplay.
+            nextOverlayText.setText("قسمت بعد (" + nextEpisodeLabel
+                    + ") هنوز فایل پخش آماده ندارد؛ از پنل «منابع پخش» انتخابش کنید.");
+            nextOverlay.setVisibility(View.VISIBLE);
+        } else {
+            statusText.setText("پخش تمام شد");
+            statusText.setVisibility(View.VISIBLE);
+        }
+    }
+
+    /** Switches playback to the resolved next episode in place. */
+    private void playNextEpisode() {
+        if (nextEpisodeJson.isEmpty()) {
+            finish();
+            return;
+        }
+        try {
+            JSONObject next = new JSONObject(nextEpisodeJson);
+            String url = next.optString("url", "").trim();
+            if (!MainActivity.isHttpVideoUrl(url)) {
+                Toast.makeText(this, "لینک قسمت بعد معتبر نیست",
+                        Toast.LENGTH_LONG).show();
+                return;
+            }
+            handler.removeCallbacks(countdownTick);
+            nextOverlay.setVisibility(View.GONE);
+            saveProgress();
+            videoUrl = url;
+            localPath = "";
+            title = next.optString("title", title);
+            subtitleUrl = next.optString("subtitleUrl", "").trim();
+            if (!subtitleUrl.isEmpty()
+                    && !MainActivity.isHttpVideoUrl(subtitleUrl)) {
+                subtitleUrl = "";
+            }
+            subtitleLocalPath = "";
+            subtitleName = MainActivity.sanitizeSubtitleName(
+                    next.optString("subtitleName", "فارسی"));
+            mediaKey = PlayerLogic.sanitizeMediaKey(
+                    next.optString("mediaKey", ""));
+            parseSubtitleOptions(next.optString("subtitleOptions", ""));
+            if (subtitleUrl.isEmpty() && !subtitleOptions.isEmpty()) {
+                subtitleUrl = subtitleOptions.get(0).url;
+                subtitleName = subtitleOptions.get(0).name;
+            }
+            // Only one hop is resolved; a further next is not promised.
+            nextEpisodeJson = "";
+            nextEpisodeLabel = "";
+            originalSrt = null;
+            subtitleEnabled = true;
+            started = false;
+            subtitleOffsetMs = PlayerProgressStore.subtitleOffsetMs(this, mediaKey);
+            resumeMs = PlayerLogic.resumePositionMs(
+                    PlayerProgressStore.positionMs(this, mediaKey),
+                    PlayerProgressStore.durationMs(this, mediaKey));
+            if (titleView != null) titleView.setText(title);
+            updateOffsetLabel();
+            if (restartButton != null) {
+                restartButton.setVisibility(resumeMs > 0 ? View.VISIBLE : View.GONE);
+            }
+            statusText.setText("در حال آماده‌سازی قسمت بعد…");
+            statusText.setVisibility(View.VISIBLE);
+            prepareWithSubtitle();
+        } catch (Exception ignored) {
+            Toast.makeText(this, "پخش قسمت بعد ممکن نشد", Toast.LENGTH_LONG).show();
+        }
     }
 
     private View buildErrorOverlay() {
@@ -392,6 +734,16 @@ public class PlayerActivity extends Activity {
     }
 
     private void hideSystemBars() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            WindowInsetsController controller =
+                    getWindow().getInsetsController();
+            if (controller != null) {
+                controller.hide(WindowInsets.Type.systemBars());
+                controller.setSystemBarsBehavior(
+                        WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+                return;
+            }
+        }
         getWindow().getDecorView().setSystemUiVisibility(
                 View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
                         | View.SYSTEM_UI_FLAG_FULLSCREEN
@@ -438,9 +790,7 @@ public class PlayerActivity extends Activity {
                 } else if (state == Player.STATE_READY) {
                     statusText.setVisibility(View.GONE);
                 } else if (state == Player.STATE_ENDED) {
-                    PlayerProgressStore.clear(PlayerActivity.this, mediaKey);
-                    statusText.setText("پخش تمام شد");
-                    statusText.setVisibility(View.VISIBLE);
+                    onEpisodeEnded();
                 }
             }
 
@@ -577,7 +927,7 @@ public class PlayerActivity extends Activity {
                     Toast.LENGTH_LONG).show();
         }
         handler.removeCallbacks(progressSaver);
-        handler.postDelayed(progressSaver, 5_000L);
+        handler.postDelayed(progressSaver, 2_000L);
     }
 
     private void seekBy(long deltaMs) {

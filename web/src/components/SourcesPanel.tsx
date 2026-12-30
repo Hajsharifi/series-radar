@@ -36,6 +36,11 @@ import {
   type SubtitleOption,
 } from "../lib/subtitles";
 import {
+  episodeLabelFa,
+  nextEpisodeRef,
+  pickNextEpisodeFile,
+} from "../lib/next-episode";
+import {
   episodeMediaKey,
   movieMediaKey,
   recordEpisodePlay,
@@ -556,6 +561,34 @@ export function SourcesPanel({
     chosenSubtitle && subtitleItems.some((item) => item.id === chosenSubtitle.id)
       ? chosenSubtitle
       : pickBestSubtitle(subtitleItems, releaseHint);
+  // «قسمت بعد»: prefetch the next episode's sources + subtitles while the
+  // panel is open, so the internal player can autoplay it (cancellable
+  // countdown) when a real file exists. Without a resolved file the
+  // player only gets the label and shows an honest next-episode button.
+  const nextRef =
+    type === "tv" && internalSupported
+      ? nextEpisodeRef(seasonOptions, season, episode)
+      : null;
+  const nextSourcesQuery = useQuery({
+    queryKey: ["sources", type, tmdbId, nextRef?.season ?? 0, nextRef?.episode ?? 0],
+    queryFn: () => fetchSources(type, tmdbId, nextRef!.season, nextRef!.episode),
+    enabled: open && Boolean(nextRef),
+    staleTime: 30 * 60 * 1000,
+    retry: 0,
+  });
+  const nextSubtitleQuery = useQuery({
+    queryKey: ["subtitles", type, tmdbId, nextRef?.season ?? 0, nextRef?.episode ?? 0],
+    queryFn: () =>
+      fetchSubtitles(type, tmdbId, nextRef!.season, nextRef!.episode, ""),
+    enabled: open && Boolean(nextRef) && Boolean(nextSourcesQuery.data),
+    staleTime: 30 * 60 * 1000,
+    retry: 0,
+  });
+  const subtitleChoices = subtitleItems.map((item) => ({
+    url: subtitleFileUrl(item),
+    name: "فارسی",
+  }));
+
   const displayTitle = data
     ? data.type === "tv"
       ? `${data.title} S${String(data.season ?? season).padStart(2, "0")}E${String(
@@ -778,10 +811,33 @@ export function SourcesPanel({
                   }}
                   onPlayInternal={() => {
                     recordPlay("internal");
+                    const nextFile = nextRef
+                      ? pickNextEpisodeFile(
+                          nextSourcesQuery.data?.ccloud.items ?? [],
+                          item.kind,
+                        )
+                      : null;
+                    const nextSubtitleItems =
+                      nextSubtitleQuery.data?.items ?? [];
+                    const nextAttached =
+                      nextFile && subtitleEnabled
+                        ? subtitleForDirectRow(
+                            nextFile.kind,
+                            true,
+                            pickBestSubtitle(
+                              nextSubtitleItems,
+                              nextFile.filename,
+                            ),
+                          )
+                        : null;
                     const started = playInternalVideo({
                       url: item.url,
                       title: displayTitle,
                       subtitle: attached,
+                      // All options ride along for mid-playback switching;
+                      // burned-in rows get none (would double the text).
+                      subtitleOptions:
+                        item.kind === "softsub" ? [] : subtitleChoices,
                       mediaKey:
                         type === "tv"
                           ? episodeMediaKey(
@@ -790,6 +846,29 @@ export function SourcesPanel({
                               data.episode ?? episode,
                             )
                           : movieMediaKey(tmdbId),
+                      nextEpisode:
+                        nextRef && nextFile
+                          ? {
+                              url: nextFile.url,
+                              title: `${data.title} ${episodeLabelFa(nextRef.season, nextRef.episode)}`,
+                              subtitle: nextAttached,
+                              subtitleOptions:
+                                nextFile.kind === "softsub"
+                                  ? []
+                                  : nextSubtitleItems.map((option) => ({
+                                      url: subtitleFileUrl(option),
+                                      name: "فارسی",
+                                    })),
+                              mediaKey: episodeMediaKey(
+                                tmdbId,
+                                nextRef.season,
+                                nextRef.episode,
+                              ),
+                            }
+                          : null,
+                      nextEpisodeLabel: nextRef
+                        ? episodeLabelFa(nextRef.season, nextRef.episode)
+                        : "",
                     });
                     if (!started) {
                       // Shell rejected it: never leave a tap doing nothing.

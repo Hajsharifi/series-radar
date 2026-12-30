@@ -31,7 +31,13 @@ import android.webkit.WebResourceError;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebResourceResponse;
 import android.webkit.WebViewClient;
+import android.view.View;
+import android.widget.FrameLayout;
 import android.widget.Toast;
+
+import androidx.core.graphics.Insets;
+import androidx.core.view.ViewCompat;
+import androidx.core.view.WindowInsetsCompat;
 
 import androidx.webkit.WebViewAssetLoader;
 
@@ -41,6 +47,8 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.io.File;
+import java.io.FileInputStream;
+import java.security.MessageDigest;
 import java.io.FileOutputStream;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
@@ -54,6 +62,8 @@ public class MainActivity extends Activity {
     private static final String KEY_PENDING_APK = "pending_update_apk";
     private static final String KEY_PENDING_URL = "pending_update_url";
     private static final String KEY_PENDING_VERSION = "pending_update_version";
+    private static final String KEY_PENDING_SHA256 = "pending_update_sha256";
+    private static final String KEY_PENDING_SIGNER = "pending_update_signer";
 
     /** Bundled UI shell; also the origin the remote UI is served under. */
     private static final String BUNDLED_UI_URL =
@@ -89,7 +99,23 @@ public class MainActivity extends Activity {
 
         webView = new WebView(this);
         webView.setBackgroundColor(background);
-        setContentView(webView);
+        // targetSdk 35 enforces edge-to-edge on Android 15+: keep the web
+        // UI clear of the status/navigation bars with inset padding on a
+        // background-colored wrapper, instead of content sliding under
+        // the bars. On older Android the insets are simply zero here.
+        FrameLayout root = new FrameLayout(this);
+        root.setBackgroundColor(background);
+        root.addView(webView, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT));
+        ViewCompat.setOnApplyWindowInsetsListener(root, (view, insets) -> {
+            Insets bars = insets.getInsets(
+                    WindowInsetsCompat.Type.systemBars()
+                            | WindowInsetsCompat.Type.displayCutout());
+            view.setPadding(bars.left, bars.top, bars.right, bars.bottom);
+            return insets;
+        });
+        setContentView(root);
 
         WebSettings settings = webView.getSettings();
         settings.setJavaScriptEnabled(true);
@@ -700,6 +726,23 @@ public class MainActivity extends Activity {
                 intent.putExtra(PlayerActivity.EXTRA_SUBTITLE_NAME,
                         payload.optString("subtitleName", "فارسی"));
             }
+            // Subtitle choices for mid-playback switching + resolved next
+            // episode for autoplay. URLs are re-validated in the player;
+            // a bad next-episode URL is dropped here so autoplay is never
+            // promised on garbage.
+            org.json.JSONArray options = payload.optJSONArray("subtitleOptions");
+            if (options != null && options.length() > 0) {
+                intent.putExtra(PlayerActivity.EXTRA_SUBTITLE_OPTIONS,
+                        options.toString());
+            }
+            JSONObject next = payload.optJSONObject("nextEpisode");
+            if (next != null && isHttpVideoUrl(next.optString("url", ""))) {
+                intent.putExtra(PlayerActivity.EXTRA_NEXT_EPISODE, next.toString());
+            }
+            String nextLabel = payload.optString("nextEpisodeLabel", "").trim();
+            if (nextLabel.matches("S\\d{1,3}E\\d{1,4}")) {
+                intent.putExtra(PlayerActivity.EXTRA_NEXT_LABEL, nextLabel);
+            }
             intent.putExtra(PlayerActivity.EXTRA_TITLE, title);
             intent.putExtra(PlayerActivity.EXTRA_MEDIA_KEY, mediaKey);
             runOnUiThread(() -> {
@@ -749,6 +792,17 @@ public class MainActivity extends Activity {
         return true;
     }
 
+    private long appVersionCode() {
+        try {
+            android.content.pm.PackageInfo info =
+                    getPackageManager().getPackageInfo(getPackageName(), 0);
+            return Build.VERSION.SDK_INT >= Build.VERSION_CODES.P
+                    ? info.getLongVersionCode() : info.versionCode;
+        } catch (Exception ignored) {
+            return 0L;
+        }
+    }
+
     private String appVersionName() {
         try {
             String name = getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
@@ -768,7 +822,106 @@ public class MainActivity extends Activity {
         }
     }
 
-    /** Downloads the GitHub release APK via DownloadManager, then opens the installer. */
+    /**
+     * Verified in-app update from the manifest on our own origin: the APK
+     * is downloaded, then its sha256 and signer fingerprint must match
+     * the manifest before the installer ever sees it. Returns false when
+     * the request itself is invalid (untrusted URL / malformed digests).
+     */
+    private boolean downloadApkVerified(String url, String version,
+                                        String sha256, String signerSha256) {
+        if (!UpdateLogic.isTrustedUpdateUrl(url)
+                || !UpdateLogic.isValidVersionLabel(version)
+                || UpdateLogic.normalizeHexDigest(sha256).isEmpty()
+                || UpdateLogic.normalizeHexDigest(signerSha256).isEmpty()) {
+            return false;
+        }
+        getSharedPreferences(PREFS_NAME, MODE_PRIVATE).edit()
+                .putString(KEY_PENDING_SHA256,
+                        UpdateLogic.normalizeHexDigest(sha256))
+                .putString(KEY_PENDING_SIGNER,
+                        UpdateLogic.normalizeHexDigest(signerSha256))
+                .apply();
+        runOnUiThread(() -> downloadApk(url, version));
+        return true;
+    }
+
+    private static String sha256Hex(File file) {
+        try (FileInputStream in = new FileInputStream(file)) {
+            MessageDigest digest = MessageDigest.getInstance("SHA-256");
+            byte[] buffer = new byte[64 * 1024];
+            int read;
+            while ((read = in.read(buffer)) != -1) {
+                digest.update(buffer, 0, read);
+            }
+            StringBuilder out = new StringBuilder();
+            for (byte b : digest.digest()) {
+                out.append(String.format(java.util.Locale.ROOT, "%02x", b));
+            }
+            return out.toString();
+        } catch (Exception ignored) {
+            return "";
+        }
+    }
+
+    /** Signer certificate sha256 of an APK file, "" when unreadable. */
+    private String apkSignerSha256(File apk) {
+        try {
+            int flags = Build.VERSION.SDK_INT >= Build.VERSION_CODES.P
+                    ? android.content.pm.PackageManager.GET_SIGNING_CERTIFICATES
+                    : android.content.pm.PackageManager.GET_SIGNATURES;
+            android.content.pm.PackageInfo info = getPackageManager()
+                    .getPackageArchiveInfo(apk.getAbsolutePath(), flags);
+            if (info == null) return "";
+            android.content.pm.Signature[] signatures;
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P
+                    && info.signingInfo != null) {
+                signatures = info.signingInfo.getApkContentsSigners();
+            } else {
+                signatures = info.signatures;
+            }
+            if (signatures == null || signatures.length == 0) return "";
+            MessageDigest digest = MessageDigest.getInstance("SHA-256");
+            StringBuilder out = new StringBuilder();
+            for (byte b : digest.digest(signatures[0].toByteArray())) {
+                out.append(String.format(java.util.Locale.ROOT, "%02x", b));
+            }
+            return out.toString();
+        } catch (Exception ignored) {
+            return "";
+        }
+    }
+
+    /**
+     * Gate before the installer: when the manifest digests are on record,
+     * a checksum or signer mismatch deletes the file and says so in
+     * Persian instead of installing. No digests on record (legacy plain
+     * download path) installs as before.
+     */
+    private boolean verifyPendingApk(File apk) {
+        SharedPreferences prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
+        String expectedSha = prefs.getString(KEY_PENDING_SHA256, null);
+        String expectedSigner = prefs.getString(KEY_PENDING_SIGNER, null);
+        if (expectedSha == null || expectedSigner == null) return true;
+        boolean ok = UpdateLogic.verifyDownloadedApk(
+                expectedSha, sha256Hex(apk),
+                expectedSigner, apkSignerSha256(apk));
+        prefs.edit().remove(KEY_PENDING_SHA256)
+                .remove(KEY_PENDING_SIGNER).apply();
+        if (!ok) {
+            try {
+                if (apk.exists()) apk.delete();
+            } catch (Exception ignored) {
+                /* best effort */
+            }
+            runOnUiThread(() -> Toast.makeText(this,
+                    "فایل به‌روزرسانی با checksum یا امضای مورد انتظار جور نبود و نصب نشد",
+                    Toast.LENGTH_LONG).show());
+        }
+        return ok;
+    }
+
+    /** Downloads the release APK via DownloadManager, then opens the installer. */
     private void downloadApk(String url, String version) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
                 && !getPackageManager().canRequestPackageInstalls()) {
@@ -844,7 +997,9 @@ public class MainActivity extends Activity {
                     if (pendingDownloadId < 0 || pendingApk == null) return;
                     long id = intent.getLongExtra(DownloadManager.EXTRA_DOWNLOAD_ID, -1L);
                     if (id != pendingDownloadId) return;
-                    installApk(pendingApk, url);
+                    if (verifyPendingApk(pendingApk)) {
+                        installApk(pendingApk, url);
+                    }
                 }
             };
             if (Build.VERSION.SDK_INT >= 33) {
@@ -881,7 +1036,9 @@ public class MainActivity extends Activity {
             if (status != DownloadManager.STATUS_SUCCESSFUL) return;
             File apk = new File(path);
             if (!apk.exists()) return;
-            installApk(apk, null);
+            if (verifyPendingApk(apk)) {
+                installApk(apk, null);
+            }
             prefs.edit().remove(KEY_PENDING_DOWNLOAD).remove(KEY_PENDING_APK).apply();
         } catch (Exception ignored) {
             /* keep the pending state for the next launch */
@@ -1072,6 +1229,7 @@ public class MainActivity extends Activity {
                 out.put("source", remoteUiLoader.source().name()
                         .toLowerCase(java.util.Locale.ROOT));
                 out.put("appVersion", appVersionName());
+                out.put("appVersionCode", appVersionCode());
                 out.put("fetchedAt", remoteUiLoader.sourceFetchedAt());
                 return out.toString();
             } catch (Exception ignored) {
@@ -1129,6 +1287,13 @@ public class MainActivity extends Activity {
         @JavascriptInterface
         public void setSystemBarsColor(String color) {
             runOnUiThread(() -> setBarsColor(color));
+        }
+
+        @JavascriptInterface
+        public boolean downloadAndInstallVerified(String url, String version,
+                                                  String sha256,
+                                                  String signerSha256) {
+            return downloadApkVerified(url, version, sha256, signerSha256);
         }
 
         @JavascriptInterface

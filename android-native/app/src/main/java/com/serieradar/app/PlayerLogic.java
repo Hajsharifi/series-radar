@@ -176,4 +176,53 @@ final class PlayerLogic {
                 : String.format(Locale.ROOT, "%02d:%02d", minutes, seconds);
         return toPersianDigits(text);
     }
+
+    /** Subtitle text sizes (fraction of player height), smallest first. */
+    static final float[] SUBTITLE_FONT_SIZES = {0.04f, 0.055f, 0.07f, 0.085f};
+
+    /** Snaps an arbitrary subtitle size to the nearest offered step. */
+    static float clampSubtitleFontSize(float size) {
+        float best = SUBTITLE_FONT_SIZES[1];
+        float bestDiff = Float.MAX_VALUE;
+        for (float candidate : SUBTITLE_FONT_SIZES) {
+            float diff = Math.abs(candidate - size);
+            if (diff < bestDiff) {
+                bestDiff = diff;
+                best = candidate;
+            }
+        }
+        return best;
+    }
+
+    /** Next subtitle size in the cycle (wraps from largest to smallest). */
+    static float nextSubtitleFontSize(float size) {
+        float current = clampSubtitleFontSize(size);
+        for (int i = 0; i < SUBTITLE_FONT_SIZES.length; i++) {
+            if (SUBTITLE_FONT_SIZES[i] == current) {
+                return SUBTITLE_FONT_SIZES[(i + 1) % SUBTITLE_FONT_SIZES.length];
+            }
+        }
+        return SUBTITLE_FONT_SIZES[1];
+    }
+
+    /** Persian label for a subtitle size step («ریز/معمولی/درشت/خیلی درشت»). */
+    static String subtitleFontSizeLabelFa(float size) {
+        float snapped = clampSubtitleFontSize(size);
+        if (snapped == SUBTITLE_FONT_SIZES[0]) return "ریز";
+        if (snapped == SUBTITLE_FONT_SIZES[1]) return "معمولی";
+        if (snapped == SUBTITLE_FONT_SIZES[2]) return "درشت";
+        return "خیلی درشت";
+    }
+
+    /** Autoplay-next countdown length; long enough to cancel comfortably. */
+    static final int NEXT_EPISODE_COUNTDOWN_SECONDS = 10;
+
+    /**
+     * Whether the ended episode should roll into the next one: only when
+     * a real next file was resolved by the web layer and the viewer did
+     * not cancel during the countdown.
+     */
+    static boolean shouldAutoplayNext(boolean hasNextFile, boolean cancelled) {
+        return hasNextFile && !cancelled;
+    }
 }

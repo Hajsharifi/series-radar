@@ -12,6 +12,8 @@ import {
   checkDownloadLinksNow,
   checkMovieWatchlistNow,
   downloadAndInstallApk,
+  downloadAndInstallVerifiedApk,
+  hasVerifiedUpdateBridge,
   getAvailabilityCheckStatus,
   getDownloadCheckStatus,
   getBackgroundCheckStatus,
@@ -36,6 +38,12 @@ import { STORAGE_KEYS } from "../lib/storage-keys";
 import { TasteProfileCard } from "../components/TasteProfileCard";
 import { PlayerChecklistCard } from "../components/PlayerChecklistCard";
 import { SigningMigrationCard } from "../components/SigningMigrationCard";
+import { SourcesHealthCard } from "../components/SourcesHealthCard";
+import {
+  fetchUpdateManifest,
+  isUpdateAvailable,
+  type UpdateManifest,
+} from "../lib/update";
 
 declare const __APP_VERSION__: string;
 
@@ -53,7 +61,7 @@ export function SettingsPage() {
   const favorites = useFavorites();
   const movieFavorites = useMovieFavorites();
   const [message, setMessage] = useState("");
-  const [updateInfo, setUpdateInfo] = useState<{ version: string; apkUrl: string; pageUrl: string } | null>(null);
+  const [updateInfo, setUpdateInfo] = useState<UpdateManifest | null>(null);
   const amoled = useAmoled();
   const [defaultLead, setLead] = useState(() => getSettings().defaultLeadHours);
   const [quietEnabled, setQuietEnabled] = useState(() => getSettings().quietHoursEnabled);
@@ -91,34 +99,46 @@ export function SettingsPage() {
   async function checkUpdate() {
     setMessage("در حال بررسی آپدیت…");
     try {
-      const res = await fetch(
-        "https://api.github.com/repos/Hajsharifi/series-radar/releases/latest",
-        { cache: "no-store" },
-      );
-      if (!res.ok) throw new Error("HTTP " + res.status);
-      const data = (await res.json()) as {
-        tag_name?: string;
-        html_url?: string;
-        assets?: Array<{ name?: string; browser_download_url?: string }>;
-      };
-      const latest = (data.tag_name || "").replace(/^v/, "");
-      if (!latest) throw new Error("not found");
+      // Update manifest on our own HTTPS origin: it describes the latest
+      // published signed release, with sha256 + signer for verification
+      // before install. No GitHub round-trip, no unverified APK.
+      const manifest = await fetchUpdateManifest();
+      if (!manifest) throw new Error("manifest unavailable");
       setUpdateInfo(null);
-      if (latest === __APP_VERSION__) {
-        setMessage(`شما روی آخرین نسخه هستید (${toPersianDigits(__APP_VERSION__)}).`);
+      const installedCode = uiSource?.appVersionCode || null;
+      if (!isUpdateAvailable(manifest, installedCode, __APP_VERSION__)) {
+        setMessage(
+          `شما روی آخرین نسخهٔ منتشرشده هستید (${toPersianDigits(manifest.version)}).`,
+        );
       } else {
-        const apk = (data.assets || []).find((asset) => asset.name?.endsWith(".apk") && asset.browser_download_url);
-        if (apk?.browser_download_url) {
-          setUpdateInfo({
-            version: latest,
-            apkUrl: apk.browser_download_url,
-            pageUrl: data.html_url || "https://github.com/Hajsharifi/series-radar/releases",
-          });
-        }
-        setMessage(`نسخهٔ جدید ${toPersianDigits(latest)} موجود است — دانلود از GitHub releases.`);
+        setUpdateInfo(manifest);
+        setMessage(
+          `نسخهٔ جدید ${toPersianDigits(manifest.version)} موجود است — دانلود و نصب درجا با بررسی checksum و امضا.`,
+        );
       }
     } catch {
       setMessage("بررسی آپدیت ممکن نشد — اتصال اینترنت را چک کنید.");
+    }
+  }
+
+  function installUpdate() {
+    if (!updateInfo) return;
+    if (hasVerifiedUpdateBridge()) {
+      const started = downloadAndInstallVerifiedApk(
+        updateInfo.url,
+        updateInfo.version,
+        updateInfo.sha256,
+        updateInfo.signerSha256,
+      );
+      setMessage(
+        started
+          ? "دانلود شروع شد؛ قبل از نصب، checksum و امضای فایل بررسی می‌شود."
+          : "شروع دانلود ممکن نشد؛ دوباره تلاش کنید.",
+      );
+    } else {
+      // Older shell without the verified bridge: plain download path.
+      downloadAndInstallApk(updateInfo.url, updateInfo.version);
+      setMessage("دانلود شروع شد؛ نصب درجا روی همین نسخه انجام می‌شود.");
     }
   }
 
@@ -506,6 +526,8 @@ export function SettingsPage() {
         </div>
       </section>
 
+      <SourcesHealthCard />
+
       <PlayerChecklistCard />
 
       <SigningMigrationCard />
@@ -575,21 +597,27 @@ export function SettingsPage() {
         )}
         {updateInfo && (
           <div className="mt-2 space-y-2 rounded-xl border border-sky-400/25 bg-sky-500/10 p-2.5">
+            {updateInfo.notesFa && (
+              <p className="text-caption leading-relaxed text-sky-100/90">
+                {updateInfo.notesFa}
+              </p>
+            )}
             {isNativeApp() && (
               <button
                 type="button"
-                onClick={() => downloadAndInstallApk(updateInfo.apkUrl, updateInfo.version)}
+                onClick={installUpdate}
                 className="w-full rounded-lg bg-sky-400 px-3.5 py-2 text-xs font-semibold text-sky-950 active:bg-sky-300"
               >
                 دانلود و نصب نسخهٔ {toPersianDigits(updateInfo.version)}
+                {hasVerifiedUpdateBridge() ? " (با بررسی امضا)" : ""}
               </button>
             )}
             <button
               type="button"
-              onClick={() => openExternalUrl(updateInfo.pageUrl)}
+              onClick={() => openExternalUrl(updateInfo.url)}
               className="w-full rounded-lg border border-sky-400/30 px-3.5 py-2 text-xs text-sky-200"
             >
-              صفحهٔ releases در GitHub
+              دانلود مستقیم فایل APK
             </button>
           </div>
         )}

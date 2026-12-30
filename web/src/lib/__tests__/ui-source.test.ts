@@ -22,6 +22,7 @@ describe("getUiSourceInfo", () => {
     expect(getUiSourceInfo()).toEqual({
       source: "remote",
       appVersion: "1.26.0",
+      appVersionCode: 0,
       fetchedAt: 1730000000000,
     });
   });
@@ -73,19 +74,19 @@ describe("getUiSourceInfo", () => {
       },
       open: vi.fn(),
     });
-    expect(getUiSourceInfo()).toEqual({ source: "bundled", appVersion: "", fetchedAt: 0 });
+    expect(getUiSourceInfo()).toEqual({ source: "bundled", appVersion: "", appVersionCode: 0, fetchedAt: 0 });
   });
 });
 
 describe("uiSourceLabel", () => {
   it("labels each source honestly", () => {
-    expect(uiSourceLabel({ source: "remote", appVersion: "1.26.0", fetchedAt: 1 }, true)).toBe(
+    expect(uiSourceLabel({ source: "remote", appVersion: "1.26.0", appVersionCode: 90, fetchedAt: 1 }, true)).toBe(
       "آنلاین — آخرین نسخهٔ وب",
     );
-    expect(uiSourceLabel({ source: "cached", appVersion: "", fetchedAt: 0 }, true)).toBe(
+    expect(uiSourceLabel({ source: "cached", appVersion: "", appVersionCode: 0, fetchedAt: 0 }, true)).toBe(
       "آخرین نسخهٔ آنلاین (حافظهٔ گوشی)",
     );
-    expect(uiSourceLabel({ source: "bundled", appVersion: "", fetchedAt: 0 }, true)).toBe(
+    expect(uiSourceLabel({ source: "bundled", appVersion: "", appVersionCode: 0, fetchedAt: 0 }, true)).toBe(
       "داخل اپ — آفلاین",
     );
   });

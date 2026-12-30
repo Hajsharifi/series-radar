@@ -4,14 +4,14 @@ plugins {
 
 android {
     namespace = "com.serieradar.app"
-    compileSdk = 34
+    compileSdk = 35
 
     defaultConfig {
         applicationId = "com.serieradar.app"
         minSdk = 24
-        targetSdk = 34
-        versionCode = 92
-        versionName = "1.28.0"
+        targetSdk = 35
+        versionCode = 93
+        versionName = "1.29.0"
     }
 
     signingConfigs {
@@ -51,7 +51,11 @@ android {
 
     buildTypes {
         release {
-            isMinifyEnabled = false
+            // v1.29.0: R8 minify + resource shrinking on. Keep rules in
+            // proguard-rules.pro cover the JS bridge and entry points;
+            // Media3/AppCompat ship their own consumer rules.
+            isMinifyEnabled = true
+            isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             signingConfig = signingConfigs.getByName("release")
         }
@@ -92,8 +96,7 @@ dependencies {
     implementation("androidx.work:work-runtime:2.9.1")
     implementation("androidx.appcompat:appcompat:1.7.0")
     implementation("androidx.webkit:webkit:1.11.0")
-    // Internal player (v1.27.0): Media3 ExoPlayer + UI + HLS. 1.4.1 is the
-    // newest line that still targets compileSdk 34 without warnings-as-errors.
+    // Internal player (v1.27.0): Media3 ExoPlayer + UI + HLS.
     implementation("androidx.media3:media3-exoplayer:1.4.1")
     implementation("androidx.media3:media3-exoplayer-hls:1.4.1")
     implementation("androidx.media3:media3-ui:1.4.1")

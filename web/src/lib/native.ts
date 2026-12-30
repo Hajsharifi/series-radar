@@ -44,6 +44,12 @@ interface AndroidReminderBridge {
   playInternal?(payloadJson: string): boolean;
   internalPlaybackProgress?(): string;
   downloadAndInstall?(url: string, version: string): void;
+  downloadAndInstallVerified?(
+    url: string,
+    version: string,
+    sha256: string,
+    signerSha256: string,
+  ): boolean;
   saveCalendarFile?(filename: string, content: string): boolean;
   saveBackupFile?(filename: string, content: string): boolean;
   shareText?(title: string, text: string): boolean;
@@ -190,15 +196,43 @@ export function playDirectVideo(
   window.open(url, "_blank", "noopener");
 }
 
+export interface SubtitleChoice {
+  url: string;
+  name: string;
+}
+
+/** Next episode the player may autoplay (real file already resolved). */
+export interface NextEpisodePlay {
+  url: string;
+  title: string;
+  subtitle?: PlaySubtitle | null;
+  subtitleOptions?: SubtitleChoice[];
+  mediaKey: string;
+}
+
 export interface InternalPlayRequest {
   /** Streamed CCloud file (http/https). Omit when downloadId is set. */
   url?: string;
   title: string;
   subtitle?: PlaySubtitle | null;
+  /**
+   * Every Persian subtitle option for this title/episode, so the player
+   * can switch subtitles mid-playback without leaving. When no subtitle
+   * is attached yet, the player auto-picks the first option itself.
+   */
+  subtitleOptions?: SubtitleChoice[];
   /** Resume key, e.g. "tv:123:s1e2" / "movie:456" / "download:<id>". */
   mediaKey: string;
   /** Downloaded offline file id; the shell resolves the local path itself. */
   downloadId?: string;
+  /** Resolved next episode for autoplay-next (countdown, cancellable). */
+  nextEpisode?: NextEpisodePlay | null;
+  /**
+   * Label of the next episode (e.g. "S01E03") when it exists but no
+   * playable file was resolved: the player then shows an honest
+   * «قسمت بعد» button instead of autoplay.
+   */
+  nextEpisodeLabel?: string;
 }
 
 /** True only when the installed shell really has the internal player. */
@@ -221,8 +255,20 @@ export function playInternalVideo(request: InternalPlayRequest): boolean {
       title: request.title,
       subtitleUrl: request.subtitle?.url ?? "",
       subtitleName: request.subtitle?.name ?? "فارسی",
+      subtitleOptions: (request.subtitleOptions ?? []).slice(0, 20),
       mediaKey: request.mediaKey,
       downloadId: request.downloadId ?? "",
+      nextEpisode: request.nextEpisode
+        ? {
+            url: request.nextEpisode.url,
+            title: request.nextEpisode.title,
+            subtitleUrl: request.nextEpisode.subtitle?.url ?? "",
+            subtitleName: request.nextEpisode.subtitle?.name ?? "فارسی",
+            subtitleOptions: (request.nextEpisode.subtitleOptions ?? []).slice(0, 20),
+            mediaKey: request.nextEpisode.mediaKey,
+          }
+        : null,
+      nextEpisodeLabel: request.nextEpisodeLabel ?? "",
     })) === true;
   } catch {
     return false;
@@ -312,6 +358,33 @@ export function downloadAndInstallApk(url: string, version: string): void {
   } catch {
     window.open(url, "_blank", "noopener");
   }
+}
+
+/**
+ * Verified in-app update: the shell downloads the APK and only hands it
+ * to the installer after its sha256 and signer fingerprint match the
+ * update manifest. False on the web or an older shell without the
+ * verified bridge — callers must then not promise a verified install.
+ */
+export function downloadAndInstallVerifiedApk(
+  url: string,
+  version: string,
+  sha256: string,
+  signerSha256: string,
+): boolean {
+  if (!isNativeApp()) return false;
+  try {
+    return window.AndroidReminders?.downloadAndInstallVerified?.(
+      url, version, sha256, signerSha256,
+    ) === true;
+  } catch {
+    return false;
+  }
+}
+
+export function hasVerifiedUpdateBridge(): boolean {
+  return isNativeApp()
+    && typeof window.AndroidReminders?.downloadAndInstallVerified === "function";
 }
 
 /** Keeps the Android status/navigation bars in sync with the AMOLED theme. */
@@ -527,6 +600,8 @@ export interface UiSourceInfo {
   source: "remote" | "cached" | "bundled";
   /** The shell's own app version. */
   appVersion: string;
+  /** The shell's versionCode (0 when an older shell does not report it). */
+  appVersionCode: number;
   /** Epoch milliseconds of the last successful remote fetch. */
   fetchedAt: number;
 }
@@ -546,6 +621,10 @@ export function getUiSourceInfo(): UiSourceInfo | null {
     return {
       source: value.source,
       appVersion: typeof value.appVersion === "string" ? value.appVersion : "",
+      appVersionCode:
+        typeof value.appVersionCode === "number" && Number.isFinite(value.appVersionCode)
+          ? value.appVersionCode
+          : 0,
       fetchedAt:
         typeof value.fetchedAt === "number" && Number.isFinite(value.fetchedAt)
           ? value.fetchedAt
