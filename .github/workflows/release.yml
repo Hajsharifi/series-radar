@@ -112,9 +112,9 @@ jobs:
         run: |
           APK=android-native/app/build/outputs/apk/release/app-release.apk
           echo "APK size: $(stat -c%s "$APK") bytes"
-          # 1. Size threshold: a healthy minified APK with all JS chunks is > 1.8 MB (R8 shrink since v1.29)
+          # 1. Size threshold: a healthy APK with all JS chunks is > 2.8 MB
           SIZE=$(stat -c%s "$APK")
-          if [ "$SIZE" -lt 1800000 ]; then
+          if [ "$SIZE" -lt 2800000 ]; then
             echo "::error::APK too small ($SIZE bytes) - web chunks likely missing!"; exit 1
           fi
           # 2. Signature: must match the keystore used by all previously distributed builds
