@@ -91,10 +91,15 @@ jobs:
           # Edge config is optional: without passwordless sudo the deploy still
           # succeeds and the pending config is reported, never silently lost.
           if sudo -n true 2>/dev/null; then
-            sudo -n install -m 0644 /tmp/series-radar-nginx.conf /etc/nginx/conf.d/series-radar.conf
+            # Canonical location is sites-available (enabled via symlink); conf.d
+            # would duplicate the server block and shadow the standard file.
+            sudo -n cp -a /etc/nginx/sites-available/series-radar /tmp/series-radar-nginx.prev 2>/dev/null || true
+            sudo -n install -m 0644 /tmp/series-radar-nginx.conf /etc/nginx/sites-available/series-radar
+            sudo -n ln -sf /etc/nginx/sites-available/series-radar /etc/nginx/sites-enabled/series-radar
+            sudo -n rm -f /etc/nginx/conf.d/series-radar.conf
             sudo -n install -d -m 0755 /var/www/.well-known
             sudo -n install -m 0644 /tmp/series-radar-assetlinks.json /var/www/.well-known/assetlinks.json
-            if sudo -n nginx -t 2>/dev/null; then sudo -n systemctl reload nginx; else echo "::warning::nginx config rejected; left the old config in place"; fi
+            if sudo -n nginx -t 2>/dev/null; then sudo -n systemctl reload nginx; else echo "::warning::nginx config rejected; restoring previous config"; sudo -n cp -a /tmp/series-radar-nginx.prev /etc/nginx/sites-available/series-radar 2>/dev/null || true; fi
           else
             echo "::warning::passwordless sudo unavailable; nginx config left in /tmp/series-radar-nginx.conf"
           fi
