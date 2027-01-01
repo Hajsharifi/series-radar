@@ -29,6 +29,7 @@ import androidx.media3.common.PlaybackException;
 import androidx.media3.common.Player;
 import androidx.media3.datasource.DefaultDataSource;
 import androidx.media3.datasource.DefaultHttpDataSource;
+import androidx.media3.datasource.HttpDataSource;
 import androidx.media3.exoplayer.DefaultLoadControl;
 import androidx.media3.exoplayer.DefaultRenderersFactory;
 import androidx.media3.exoplayer.ExoPlayer;
@@ -122,6 +123,11 @@ public class PlayerActivity extends Activity {
     private String nextEpisodeLabel = "";
     private boolean nextCancelled = false;
     private int countdownLeft = 0;
+    // DarkNama patterns (issue #32): bounded classified auto-retry and a
+    // resume seek that only fires once the player is STATE_READY.
+    private int autoRetryCount = 0;
+    private long pendingSeekMs = 0L;
+    private Uri currentSubtitleUri = null;
 
     /** One switchable Persian subtitle (url + display name). */
     private static final class SubtitleChoice {
@@ -269,6 +275,12 @@ public class PlayerActivity extends Activity {
         playerView.setControllerShowTimeoutMs(4_000);
         playerView.setKeepScreenOn(true);
         if (playerView.getSubtitleView() != null) {
+            // DarkNama pattern (issue #32): embedded subtitle styles and
+            // font sizes must be off BEFORE the user's size/color are
+            // applied, otherwise an embedded style silently overrides
+            // the subtitle size setting.
+            playerView.getSubtitleView().setApplyEmbeddedStyles(false);
+            playerView.getSubtitleView().setApplyEmbeddedFontSizes(false);
             playerView.getSubtitleView().setStyle(new CaptionStyleCompat(
                     Color.WHITE, Color.TRANSPARENT, Color.TRANSPARENT,
                     CaptionStyleCompat.EDGE_TYPE_OUTLINE, Color.BLACK, null));
@@ -451,6 +463,9 @@ public class PlayerActivity extends Activity {
         subtitleFontSize = PlayerLogic.nextSubtitleFontSize(subtitleFontSize);
         PlayerProgressStore.saveSubtitleFontSize(this, subtitleFontSize);
         if (playerView.getSubtitleView() != null) {
+            // Keep embedded styles off so this size always wins (#32).
+            playerView.getSubtitleView().setApplyEmbeddedStyles(false);
+            playerView.getSubtitleView().setApplyEmbeddedFontSizes(false);
             playerView.getSubtitleView().setFractionalTextSize(subtitleFontSize);
         }
         fontSizeButton.setText(fontSizeButtonText());
@@ -503,6 +518,7 @@ public class PlayerActivity extends Activity {
             originalSrt = null;
             subtitleUrl = "";
             subtitleEnabled = false;
+            currentSubtitleUri = null;
             player.setMediaItem(buildMediaItem(null), position);
             player.prepare();
             player.setPlayWhenReady(playing);
@@ -526,7 +542,8 @@ public class PlayerActivity extends Activity {
                 originalSrt = srt;
                 long now = player.getCurrentPosition();
                 boolean wasPlayingNow = player.getPlayWhenReady();
-                player.setMediaItem(buildMediaItem(writeShiftedSubtitle()), now);
+                currentSubtitleUri = writeShiftedSubtitle();
+                player.setMediaItem(buildMediaItem(currentSubtitleUri), now);
                 player.prepare();
                 player.setPlayWhenReady(wasPlayingNow);
                 applySubtitleEnabled();
@@ -658,6 +675,9 @@ public class PlayerActivity extends Activity {
             originalSrt = null;
             subtitleEnabled = true;
             started = false;
+            autoRetryCount = 0;
+            pendingSeekMs = 0L;
+            currentSubtitleUri = null;
             subtitleOffsetMs = PlayerProgressStore.subtitleOffsetMs(this, mediaKey);
             resumeMs = PlayerLogic.resumePositionMs(
                     PlayerProgressStore.positionMs(this, mediaKey),
@@ -700,9 +720,17 @@ public class PlayerActivity extends Activity {
         Button retry = chipButton("تلاش دوباره");
         retry.setOnClickListener(v -> {
             errorOverlay.setVisibility(View.GONE);
+            // A manual retry is a fresh decision: reset the auto-retry
+            // budget and resume from the saved position (#32).
+            autoRetryCount = 0;
             if (player != null) {
+                long position = Math.max(0L, player.getCurrentPosition());
+                if (pendingSeekMs > position) position = pendingSeekMs;
+                pendingSeekMs = position;
+                player.setMediaItem(buildMediaItem(currentSubtitleUri));
                 player.prepare();
                 player.play();
+                applySubtitleEnabled();
             }
         });
         buttons.addView(retry);
@@ -777,11 +805,20 @@ public class PlayerActivity extends Activity {
     // -------------------------------------------------------------- player
 
     private void buildPlayer() {
+        // One shared HTTP factory for the playlist, HLS segments and
+        // cross-protocol redirects, so User-Agent/Referer and the 30s
+        // timeouts apply to every stream request (issue #32 secondary).
         DefaultHttpDataSource.Factory httpFactory = new DefaultHttpDataSource.Factory()
                 .setUserAgent("SeriesRadar-Android")
                 .setAllowCrossProtocolRedirects(true)
-                .setConnectTimeoutMs(15_000)
-                .setReadTimeoutMs(20_000);
+                .setConnectTimeoutMs(30_000)
+                .setReadTimeoutMs(30_000);
+        String referer = PlayerLogic.streamReferer(videoUrl);
+        if (referer != null) {
+            java.util.Map<String, String> headers = new java.util.HashMap<>();
+            headers.put("Referer", referer);
+            httpFactory.setDefaultRequestProperties(headers);
+        }
         DefaultDataSource.Factory dataSourceFactory =
                 new DefaultDataSource.Factory(this, httpFactory);
 
@@ -810,6 +847,11 @@ public class PlayerActivity extends Activity {
                     statusText.setVisibility(View.VISIBLE);
                 } else if (state == Player.STATE_READY) {
                     statusText.setVisibility(View.GONE);
+                    // Playback is healthy again: the auto-retry budget
+                    // resets, and a pending resume/retry seek fires only
+                    // now that the item is ready and seekable (#32).
+                    autoRetryCount = 0;
+                    applyPendingSeek();
                 } else if (state == Player.STATE_ENDED) {
                     onEpisodeEnded();
                 }
@@ -817,7 +859,7 @@ public class PlayerActivity extends Activity {
 
             @Override
             public void onPlayerError(PlaybackException error) {
-                showError(error);
+                handlePlaybackError(error);
             }
         });
     }
@@ -938,24 +980,41 @@ public class PlayerActivity extends Activity {
     private void startPlayback(Uri subtitleFileUri) {
         if (started || player == null) return;
         started = true;
-        player.setMediaItem(buildMediaItem(subtitleFileUri), resumeMs);
+        currentSubtitleUri = subtitleFileUri;
+        // Resume seek is deferred until STATE_READY + seekable (#32);
+        // passing it as a start position seeks before the item is ready
+        // and can land past the end on a changed/shortened file.
+        pendingSeekMs = resumeMs;
+        player.setMediaItem(buildMediaItem(subtitleFileUri));
         player.prepare();
         player.play();
         applySubtitleEnabled();
-        if (resumeMs > 0) {
-            Toast.makeText(this,
-                    "از " + PlayerLogic.formatClockFa(resumeMs) + " ادامه پیدا کرد",
-                    Toast.LENGTH_LONG).show();
-        }
         handler.removeCallbacks(progressSaver);
         handler.postDelayed(progressSaver, 2_000L);
     }
 
+    /**
+     * Fires a deferred resume/retry seek once playback is STATE_READY.
+     * Skips silently when the item is not seekable (live/unknown), and
+     * caps the target one second before the end.
+     */
+    private void applyPendingSeek() {
+        if (player == null || pendingSeekMs <= 0) return;
+        long target = pendingSeekMs;
+        pendingSeekMs = 0L;
+        if (!player.isCurrentMediaItemSeekable()) return;
+        long capped = PlayerLogic.clampSeekTargetMs(target, player.getDuration());
+        if (capped <= 0) return;
+        player.seekTo(capped);
+        Toast.makeText(this,
+                "از " + PlayerLogic.formatClockFa(capped) + " ادامه پیدا کرد",
+                Toast.LENGTH_LONG).show();
+    }
+
     private void seekBy(long deltaMs) {
         if (player == null) return;
-        long target = Math.max(0L, player.getCurrentPosition() + deltaMs);
-        long duration = player.getDuration();
-        if (duration > 0) target = Math.min(target, duration);
+        long target = PlayerLogic.clampSeekTargetMs(
+                player.getCurrentPosition() + deltaMs, player.getDuration());
         player.seekTo(target);
     }
 
@@ -990,42 +1049,67 @@ public class PlayerActivity extends Activity {
         // Rebuild the item with re-shifted timings at the same position.
         long position = player.getCurrentPosition();
         boolean playing = player.getPlayWhenReady();
-        player.setMediaItem(buildMediaItem(writeShiftedSubtitle()), position);
+        currentSubtitleUri = writeShiftedSubtitle();
+        player.setMediaItem(buildMediaItem(currentSubtitleUri), position);
         player.prepare();
         player.setPlayWhenReady(playing);
         applySubtitleEnabled();
     }
 
-    private void showError(PlaybackException error) {
+    /**
+     * Classified bounded auto-retry (DarkNama pattern, issue #32): only
+     * transient network/timeout and HTTP 408/429/5xx failures retry, at
+     * most twice with increasing delay, resuming from the same position.
+     * 404/decode/format errors surface immediately; nothing retries
+     * forever behind the viewer's back.
+     */
+    private void handlePlaybackError(PlaybackException error) {
         saveProgress();
-        String message;
-        switch (error.errorCode) {
-            case PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED:
-            case PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT:
-            case PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS:
-                message = "اتصال به فایل قطع شد یا سرور فایل جواب نداد. "
-                        + "اینترنت گوشی را بررسی کنید و دوباره تلاش کنید؛ "
-                        + "یا همین فایل را با MX Player باز کنید.";
-                break;
-            case PlaybackException.ERROR_CODE_DECODER_INIT_FAILED:
-            case PlaybackException.ERROR_CODE_DECODER_QUERY_FAILED:
-            case PlaybackException.ERROR_CODE_DECODING_FAILED:
-            case PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED:
-            case PlaybackException.ERROR_CODE_DECODING_FORMAT_EXCEEDS_CAPABILITIES:
-            case PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED:
-            case PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED:
-            case PlaybackException.ERROR_CODE_PARSING_MANIFEST_MALFORMED:
-            case PlaybackException.ERROR_CODE_PARSING_MANIFEST_UNSUPPORTED:
-                message = "پخش داخلی این فایل را روی گوشی شما نمی‌تواند باز کند "
-                        + "(کدک‌هایی مثل HEVC یا صدای AC3/DTS به گوشی بستگی دارند). "
-                        + "همین فایل و زیرنویس فارسی را با MX Player باز کنید.";
-                break;
-            default:
-                message = "پخش داخلی ناموفق بود. دوباره تلاش کنید یا همین فایل "
-                        + "و زیرنویس فارسی را با MX Player باز کنید.";
-                break;
+        int errorClass = PlayerLogic.classifyPlaybackError(
+                error.errorCode, httpStatusOf(error));
+        if (player != null && PlayerLogic.isRetryableErrorClass(errorClass)
+                && autoRetryCount < PlayerLogic.MAX_AUTO_RETRIES) {
+            autoRetryCount++;
+            long position = Math.max(0L, player.getCurrentPosition());
+            // A pending resume that never fired outranks the (still 0)
+            // current position, so a retry never restarts the title.
+            if (pendingSeekMs > position) position = pendingSeekMs;
+            final long resumeFromMs = position;
+            statusText.setText("اتصال قطع شد؛ تلاش دوباره ("
+                    + PlayerLogic.toPersianDigits(String.valueOf(autoRetryCount))
+                    + " از "
+                    + PlayerLogic.toPersianDigits(
+                            String.valueOf(PlayerLogic.MAX_AUTO_RETRIES))
+                    + ")…");
+            statusText.setVisibility(View.VISIBLE);
+            handler.postDelayed(() -> {
+                if (player == null) return;
+                pendingSeekMs = resumeFromMs;
+                player.setMediaItem(buildMediaItem(currentSubtitleUri));
+                player.prepare();
+                player.play();
+                applySubtitleEnabled();
+            }, PlayerLogic.retryDelayMs(autoRetryCount));
+            return;
         }
-        errorText.setText(message);
+        showError(errorClass);
+    }
+
+    /** HTTP status behind a bad-status error, or 0 when unknown. */
+    private static int httpStatusOf(PlaybackException error) {
+        Throwable cause = error.getCause();
+        while (cause != null) {
+            if (cause instanceof HttpDataSource.InvalidResponseCodeException) {
+                return ((HttpDataSource.InvalidResponseCodeException) cause)
+                        .responseCode;
+            }
+            cause = cause.getCause();
+        }
+        return 0;
+    }
+
+    private void showError(int errorClass) {
+        errorText.setText(PlayerLogic.playbackErrorMessageFa(errorClass));
         errorOverlay.setVisibility(View.VISIBLE);
         statusText.setVisibility(View.GONE);
     }
