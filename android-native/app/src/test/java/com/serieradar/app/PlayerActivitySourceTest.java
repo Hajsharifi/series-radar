@@ -55,4 +55,42 @@ public class PlayerActivitySourceTest {
         assertTrue(src.contains("if (decor == null) return;"));
         assertTrue(src.contains("onWindowFocusChanged"));
     }
+
+    /**
+     * Issue #32 (DarkNama): embedded subtitle styles/font sizes must be
+     * disabled before the user's style/size are applied, or the size
+     * setting is silently overridden by the embedded style.
+     */
+    @Test
+    public void embeddedSubtitleStylesDisabledBeforeUserStyle()
+            throws Exception {
+        String src = source();
+        int stylesOff = src.indexOf("setApplyEmbeddedStyles(false)");
+        int sizesOff = src.indexOf("setApplyEmbeddedFontSizes(false)");
+        int userStyle = src.indexOf("setStyle(new CaptionStyleCompat(");
+        int userSize = src.indexOf("setFractionalTextSize(subtitleFontSize)");
+        assertTrue("embedded styles must be disabled", stylesOff >= 0);
+        assertTrue("embedded font sizes must be disabled", sizesOff >= 0);
+        assertTrue("embedded styles off before user style",
+                stylesOff < userStyle);
+        assertTrue("embedded sizes off before user size",
+                sizesOff < userSize);
+    }
+
+    /**
+     * Issue #32: resume/retry seeks fire only from STATE_READY behind a
+     * seekable check, and playback errors go through the classified
+     * bounded retry instead of straight to the error overlay.
+     */
+    @Test
+    public void resumeSeekWaitsForReadyAndErrorsRetryClassified()
+            throws Exception {
+        String src = source();
+        assertTrue(src.contains("isCurrentMediaItemSeekable()"));
+        assertTrue(src.contains("applyPendingSeek();"));
+        assertTrue(src.contains("handlePlaybackError(error);"));
+        assertTrue(src.contains("MAX_AUTO_RETRIES"));
+        // No start-position seek: setMediaItem(item, resumeMs) is gone.
+        assertTrue(!src.contains("buildMediaItem(subtitleFileUri), resumeMs"));
+    }
 }

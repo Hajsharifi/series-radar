@@ -86,6 +86,102 @@ public class PlayerLogicTest {
     }
 
     @Test
+    public void finishedAtSixtySecondsRemaining() {
+        // Issue #32: finished = 95% watched OR 60s remaining. For a
+        // 10-minute title 95% is 30s remaining, so the 60s rule bites
+        // first: exactly 60s left is finished, 61s left is not.
+        assertTrue(PlayerLogic.isFinished(540_000, 600_000));
+        assertFalse(PlayerLogic.isFinished(539_000, 600_000));
+        assertEquals(0, PlayerLogic.resumePositionMs(540_000, 600_000));
+        assertEquals(539_000, PlayerLogic.resumePositionMs(539_000, 600_000));
+        // Short clip: the 60s rule must not finish it halfway; 95% rules.
+        assertFalse(PlayerLogic.isFinished(35_000, 90_000));
+        assertTrue(PlayerLogic.isFinished(86_000, 90_000));
+    }
+
+    @Test
+    public void seekTargetCappedOneSecondBeforeEnd() {
+        assertEquals(599_000, PlayerLogic.clampSeekTargetMs(600_000, 600_000));
+        assertEquals(599_000, PlayerLogic.clampSeekTargetMs(999_000, 600_000));
+        assertEquals(0, PlayerLogic.clampSeekTargetMs(-5_000, 600_000));
+        assertEquals(123_000, PlayerLogic.clampSeekTargetMs(123_000, 600_000));
+        // Unknown duration: no cap, only the zero floor.
+        assertEquals(123_000, PlayerLogic.clampSeekTargetMs(123_000, 0));
+    }
+
+    @Test
+    public void onlyTransientErrorsRetry() {
+        // Network / timeout retry.
+        assertEquals(PlayerLogic.ERROR_CLASS_NETWORK,
+                PlayerLogic.classifyPlaybackError(2001, 0));
+        assertEquals(PlayerLogic.ERROR_CLASS_NETWORK,
+                PlayerLogic.classifyPlaybackError(2002, 0));
+        // HTTP 408/429/5xx retry; 404/410 and other 4xx never do.
+        assertEquals(PlayerLogic.ERROR_CLASS_HTTP_TRANSIENT,
+                PlayerLogic.classifyPlaybackError(2004, 408));
+        assertEquals(PlayerLogic.ERROR_CLASS_HTTP_TRANSIENT,
+                PlayerLogic.classifyPlaybackError(2004, 429));
+        assertEquals(PlayerLogic.ERROR_CLASS_HTTP_TRANSIENT,
+                PlayerLogic.classifyPlaybackError(2004, 500));
+        assertEquals(PlayerLogic.ERROR_CLASS_HTTP_TRANSIENT,
+                PlayerLogic.classifyPlaybackError(2004, 503));
+        assertEquals(PlayerLogic.ERROR_CLASS_NOT_FOUND,
+                PlayerLogic.classifyPlaybackError(2004, 404));
+        assertEquals(PlayerLogic.ERROR_CLASS_NOT_FOUND,
+                PlayerLogic.classifyPlaybackError(2005, 0));
+        assertEquals(PlayerLogic.ERROR_CLASS_OTHER,
+                PlayerLogic.classifyPlaybackError(2004, 403));
+        assertEquals(PlayerLogic.ERROR_CLASS_OTHER,
+                PlayerLogic.classifyPlaybackError(2004, 0));
+        // Decode (4xxx) and parsing/format (3xxx) never retry.
+        assertEquals(PlayerLogic.ERROR_CLASS_DECODE,
+                PlayerLogic.classifyPlaybackError(4003, 0));
+        assertEquals(PlayerLogic.ERROR_CLASS_FORMAT,
+                PlayerLogic.classifyPlaybackError(3003, 0));
+        assertTrue(PlayerLogic.isRetryableErrorClass(
+                PlayerLogic.ERROR_CLASS_NETWORK));
+        assertTrue(PlayerLogic.isRetryableErrorClass(
+                PlayerLogic.ERROR_CLASS_HTTP_TRANSIENT));
+        assertFalse(PlayerLogic.isRetryableErrorClass(
+                PlayerLogic.ERROR_CLASS_NOT_FOUND));
+        assertFalse(PlayerLogic.isRetryableErrorClass(
+                PlayerLogic.ERROR_CLASS_DECODE));
+        assertFalse(PlayerLogic.isRetryableErrorClass(
+                PlayerLogic.ERROR_CLASS_FORMAT));
+        assertFalse(PlayerLogic.isRetryableErrorClass(
+                PlayerLogic.ERROR_CLASS_OTHER));
+    }
+
+    @Test
+    public void retryBudgetAndIncreasingDelay() {
+        assertEquals(2, PlayerLogic.MAX_AUTO_RETRIES);
+        assertTrue(PlayerLogic.retryDelayMs(2) > PlayerLogic.retryDelayMs(1));
+        // Every class has its own Persian message; none is empty.
+        for (int cls = 1; cls <= 6; cls++) {
+            assertFalse(PlayerLogic.playbackErrorMessageFa(cls).isEmpty());
+        }
+        assertFalse(PlayerLogic.playbackErrorMessageFa(
+                PlayerLogic.ERROR_CLASS_NOT_FOUND).equals(
+                PlayerLogic.playbackErrorMessageFa(
+                        PlayerLogic.ERROR_CLASS_NETWORK)));
+    }
+
+    @Test
+    public void streamRefererIsUrlOrigin() {
+        assertEquals("https://cdn.example.com/",
+                PlayerLogic.streamReferer(
+                        "https://cdn.example.com/movie/file.mkv?token=x"));
+        assertEquals("http://host.example:8080/",
+                PlayerLogic.streamReferer("http://host.example:8080/a/b.m3u8"));
+        assertEquals("https://cdn.example.com/",
+                PlayerLogic.streamReferer("https://user@cdn.example.com/f.mkv"));
+        assertEquals(null, PlayerLogic.streamReferer("file:///sdcard/a.mkv"));
+        assertEquals(null, PlayerLogic.streamReferer(""));
+        assertEquals(null, PlayerLogic.streamReferer(null));
+        assertEquals(null, PlayerLogic.streamReferer("not a url"));
+    }
+
+    @Test
     public void mediaKeyIsSanitized() {
         assertEquals("tv:123:s1e2", PlayerLogic.sanitizeMediaKey("tv:123:s1e2"));
         assertEquals("movie:456", PlayerLogic.sanitizeMediaKey("movie:456"));
